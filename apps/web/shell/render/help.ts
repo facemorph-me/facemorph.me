@@ -174,7 +174,7 @@ export function helpTopics(entry: string = siteEntry()): readonly HelpTopic[] {
           'Links with an old face ID (GUID) from the old site no longer open a face, and old results did not carry over. The desktop apps are retired and not offered for download.',
         ],
         [
-          `The old server API (api.facemorph.me) retires on ${API_RETIREMENT_DATE}. To keep using it, run it yourself with Docker on an NVIDIA GPU or on CPU: `,
+          `The old server API retires on ${API_RETIREMENT_DATE}. To keep using it, run it yourself with Docker on an NVIDIA GPU or on CPU: `,
           { text: 'Run your own FaceMorph API', href: SELF_HOST_HREF },
           '. More about the change: ',
           { text: 'what changed', href: RETIREMENT_HREF },

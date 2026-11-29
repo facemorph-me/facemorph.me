@@ -320,7 +320,7 @@ export function Explain({ route = '', reference = '' }: { route?: string; refere
       <details className="next-faq">
         <summary>{'What happened to the old API? Can I run it myself?'}</summary>
         <p>
-          {`The hosted API (api.facemorph.me) stops answering on ${API_RETIREMENT_DATE}. You can run the same server and its original UI yourself with Docker, on an NVIDIA GPU or on CPU: `}
+          {`The hosted API stops answering on ${API_RETIREMENT_DATE}. You can run the same server and its original UI yourself with Docker, on an NVIDIA GPU or on CPU: `}
           <a href={SELF_HOST_HREF}>{'Run your own FaceMorph API'}</a>
           {'.'}
         </p>
