@@ -5,6 +5,7 @@
 //   import      every export subpath imports under Node
 //   types       a strict TypeScript consumer compiles against the emitted declarations
 //   provenance  (registry only) the npm provenance attestation names --commit and this repository
+//   signatures  (registry only, advisory) `npm audit signatures` over the whole installed tree, recorded
 // Usage:
 //   node scripts/packages/verify-published.mjs --tarballs <dir with the packed .tgz> --source registry|tarballs \
 //     [--commit <sha>] [--repo facemorph-me/facemorph.me] [--report <file.json>]
@@ -142,7 +143,7 @@ for (const p of PACKAGES) {
   }
 }
 
-check('all', 'install', () => {
+const installed = check('all', 'install', () => {
   run(
     'npm',
     [
@@ -161,6 +162,9 @@ check('all', 'install', () => {
   );
   return { registry: 'https://registry.npmjs.org/', specs };
 });
+// Nothing installed means nothing below can be checked: report and stop (a fresh publish can take minutes to reach
+// the registry's CDN; the workflow retries the whole check).
+if (!installed.ok) finish();
 
 const lock = JSON.parse(readFileSync(join(dir, 'package-lock.json'), 'utf8'));
 for (const p of PACKAGES) {
@@ -260,12 +264,34 @@ if (source === 'registry') {
       };
     });
   }
-  check('all', 'signatures', () => ({
-    output: run('npm', ['audit', 'signatures', '--cache', cache], dir).trim().split('\n').slice(-3),
-  }));
+  // Advisory: `npm audit signatures` covers every installed dependency, and the registry has answered a third-party
+  // dependency's attestation request with a non-JSON body (workerd, 29 November 2026). The three packages' own
+  // provenance is checked above; this records the whole-tree result without gating on other publishers.
+  check('all', 'signatures-advisory', () => {
+    try {
+      return {
+        passed: true,
+        output: run('npm', ['audit', 'signatures', '--cache', cache], dir)
+          .trim()
+          .split('\n')
+          .slice(-3),
+      };
+    } catch (error) {
+      return {
+        passed: false,
+        output: String(error.stderr || error.message)
+          .split('\n')
+          .slice(0, 4),
+      };
+    }
+  });
 }
 
-report.finished = new Date().toISOString();
-if (reportPath) writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`);
-process.stdout.write(`${JSON.stringify({ ok: report.ok, source, dir })}\n`);
-process.exit(report.ok ? 0 : 1);
+finish();
+
+function finish() {
+  report.finished = new Date().toISOString();
+  if (reportPath) writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify({ ok: report.ok, source, dir })}\n`);
+  process.exit(report.ok ? 0 : 1);
+}
