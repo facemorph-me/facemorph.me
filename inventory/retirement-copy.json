@@ -16,6 +16,10 @@
       "action": "remove",
       "replacement": null,
       "note": "Production is not a preview: the strip goes, with its Classic and retirement links (below). 'Report an issue' stays in the footer.",
+      "monorepoApplied": {
+        "bead": "fm-fy2.12",
+        "commit": "b24b891"
+      },
       "locations": [
         {
           "source": "classic",
@@ -32,14 +36,6 @@
           "line": 1236,
           "text": "Html.span [prop.className \"next-preview-strip-lead\";prop.children [Html.strong \"Experimental preview\";Html.text \" of the next facemorph.me. Everything runs on your device.\"]]",
           "owner": "fm-ww4"
-        },
-        {
-          "source": "monorepo",
-          "revision": "HEAD",
-          "file": "apps/web/shell/Shell.tsx",
-          "line": 60,
-          "text": "<strong>Experimental preview</strong> of the next facemorph.me. Everything runs on your",
-          "owner": "fm-gbdt"
         }
       ]
     },
@@ -50,6 +46,10 @@
       "action": "remove",
       "replacement": null,
       "note": "There is no classic site to fall back to once facemorph.me serves this app.",
+      "monorepoApplied": {
+        "bead": "fm-fy2.12",
+        "commit": "b24b891"
+      },
       "locations": [
         {
           "source": "classic",
@@ -66,14 +66,6 @@
           "line": 1238,
           "text": "Html.a [prop.href \"https://facemorph.me\";prop.text \"Classic facemorph.me\"]",
           "owner": "fm-ww4"
-        },
-        {
-          "source": "monorepo",
-          "revision": "HEAD",
-          "file": "apps/web/shell/Shell.tsx",
-          "line": 64,
-          "text": "<a href=\"https://facemorph.me\">Classic facemorph.me</a>",
-          "owner": "fm-gbdt"
         }
       ]
     },
@@ -84,6 +76,10 @@
       "action": "remove",
       "replacement": null,
       "note": "The retirement explanation moves into Help (FAQ 'What happened to the old API?').",
+      "monorepoApplied": {
+        "bead": "fm-fy2.12",
+        "commit": "b24b891"
+      },
       "locations": [
         {
           "source": "classic",
@@ -100,14 +96,6 @@
           "line": 1239,
           "text": "Html.a [prop.href \"https://facemorph.me/retirement\";prop.text \"Its server is retiring\"]",
           "owner": "fm-ww4"
-        },
-        {
-          "source": "monorepo",
-          "revision": "HEAD",
-          "file": "apps/web/shell/Shell.tsx",
-          "line": 65,
-          "text": "<a href=\"https://facemorph.me/retirement\">Its server is retiring</a>",
-          "owner": "fm-gbdt"
         }
       ]
     },
@@ -184,6 +172,10 @@
       "action": "replace",
       "replacement": "Version",
       "note": "The footer still shows the source version; only 'Preview' goes.",
+      "monorepoApplied": {
+        "bead": "fm-fy2.12",
+        "commit": "b24b891"
+      },
       "locations": [
         {
           "source": "classic",
@@ -200,14 +192,6 @@
           "line": 1500,
           "text": "Html.p [prop.className \"next-footer-version\";prop.text ((if isNextPreviewOrigin then \"Preview version \" else \"Version \") + sourceVersion())]]]",
           "owner": "fm-ww4"
-        },
-        {
-          "source": "monorepo",
-          "revision": "HEAD",
-          "file": "apps/web/shell/Shell.tsx",
-          "line": 104,
-          "text": "<p className=\"next-footer-version\">Preview version {sourceVersion()}</p>",
-          "owner": "fm-gbdt"
         }
       ]
     },

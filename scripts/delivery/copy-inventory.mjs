@@ -53,7 +53,13 @@ export function inventory(list, sources) {
       problems.push(
         `${s.id}: ${JSON.stringify(s.find)} is not in ${s.classic} at the ${BRANCH} head`,
       );
-    if (s.monorepo && !monorepo?.length)
+    // The same for this repository's shell: a row the production copy has applied (`monorepoApplied: {bead,
+    // commit}`) must be gone from its file at HEAD; any other row must still be there.
+    if (s.monorepoApplied && !(s.monorepoApplied.bead && s.monorepoApplied.commit))
+      problems.push(`${s.id}: monorepoApplied without its bead and commit`);
+    else if (s.monorepo && s.monorepoApplied && monorepo?.length)
+      problems.push(`${s.id}: ${JSON.stringify(s.find)} is still in ${s.monorepo} though applied`);
+    else if (s.monorepo && !s.monorepoApplied && !monorepo?.length)
       problems.push(`${s.id}: ${JSON.stringify(s.find)} is not in ${s.monorepo}`);
     const locations = [
       ...(frozen ?? []).map((l) => ({
@@ -86,6 +92,7 @@ export function inventory(list, sources) {
       replacement: s.replacement,
       note: s.note,
       ...(s.applied ? { applied: s.applied } : {}),
+      ...(s.monorepoApplied ? { monorepoApplied: s.monorepoApplied } : {}),
       locations,
     };
   });

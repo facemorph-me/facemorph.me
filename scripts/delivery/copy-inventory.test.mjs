@@ -122,3 +122,30 @@ test('an applied row must be gone from the head and name its bead and commit', (
   assert.equal(run('rewritten', { applied: { bead: 'fm-ww4' } }).length, 1);
   assert.equal(run('rewritten', { applied: undefined }).length, 1);
 });
+
+test('a row applied in this repository must be gone from its monorepo file and name its bead and commit', () => {
+  const row = {
+    id: 'z',
+    kind: 'preview chrome',
+    find: 'Experimental preview',
+    classic: 'P.fs',
+    monorepo: 'S.tsx',
+    action: 'remove',
+    replacement: null,
+    applied: { bead: 'fm-ww4', commit: 'd9b749f' },
+    monorepoApplied: { bead: 'fm-fy2.12', commit: 'b24b891' },
+  };
+  const run = (shell, extra = {}) =>
+    inventory(
+      { owners: list.owners, strings: [{ ...row, ...extra }] },
+      {
+        frozen: { 'P.fs': 'Experimental preview' },
+        head: { 'P.fs': '' },
+        monorepo: { 'S.tsx': shell },
+      },
+    ).problems;
+  assert.deepEqual(run('runs on your device'), []);
+  assert.equal(run('<strong>Experimental preview</strong>').length, 1);
+  assert.equal(run('runs on your device', { monorepoApplied: { bead: 'fm-fy2.12' } }).length, 1);
+  assert.equal(run('runs on your device', { monorepoApplied: undefined }).length, 1);
+});

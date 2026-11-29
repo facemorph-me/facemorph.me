@@ -16,7 +16,11 @@
       "monorepo": "apps/web/shell/Shell.tsx",
       "action": "remove",
       "replacement": null,
-      "note": "Production is not a preview: the strip goes, with its Classic and retirement links (below). 'Report an issue' stays in the footer."
+      "note": "Production is not a preview: the strip goes, with its Classic and retirement links (below). 'Report an issue' stays in the footer.",
+      "monorepoApplied": {
+        "bead": "fm-fy2.12",
+        "commit": "b24b891"
+      }
     },
     {
       "id": "preview-strip-classic-link",
@@ -26,7 +30,11 @@
       "monorepo": "apps/web/shell/Shell.tsx",
       "action": "remove",
       "replacement": null,
-      "note": "There is no classic site to fall back to once facemorph.me serves this app."
+      "note": "There is no classic site to fall back to once facemorph.me serves this app.",
+      "monorepoApplied": {
+        "bead": "fm-fy2.12",
+        "commit": "b24b891"
+      }
     },
     {
       "id": "preview-strip-retirement-link",
@@ -36,7 +44,11 @@
       "monorepo": "apps/web/shell/Shell.tsx",
       "action": "remove",
       "replacement": null,
-      "note": "The retirement explanation moves into Help (FAQ 'What happened to the old API?')."
+      "note": "The retirement explanation moves into Help (FAQ 'What happened to the old API?').",
+      "monorepoApplied": {
+        "bead": "fm-fy2.12",
+        "commit": "b24b891"
+      }
     },
     {
       "id": "tester-invite",
@@ -88,7 +100,11 @@
       "monorepo": "apps/web/shell/Shell.tsx",
       "action": "replace",
       "replacement": "Version",
-      "note": "The footer still shows the source version; only 'Preview' goes."
+      "note": "The footer still shows the source version; only 'Preview' goes.",
+      "monorepoApplied": {
+        "bead": "fm-fy2.12",
+        "commit": "b24b891"
+      }
     },
     {
       "id": "faq-what-is-next",
