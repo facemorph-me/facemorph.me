@@ -5,13 +5,15 @@ name: packages
 # notice check pass on each tarball and on the model-conv build context (the notice check also reads the licences
 # the built model-conv image's Python packages declare); `npm publish --dry-run` succeeds for each. The tarballs,
 # `npm pack --json` output, reports and dry-run logs are kept as the `packages-<sha>` artifact.
-# Publishing itself (fm-96v) runs only with `publish` ticked and the NPM_TOKEN secret set, from that same artifact,
-# with npm provenance attestation. Published versions are immutable: a fix is a new version.
+# Publishing itself (fm-96v) runs only with `publish` ticked, from main, by cdilga or olivercoad, after one of them
+# approves the `npm` environment, from that same artifact, with npm provenance attestation; then it re-checks the
+# registry copy from a clean directory (scripts/packages/verify-published.mjs). Published versions are immutable:
+# a fix is a new version.
 on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the checked tarballs to npm (needs the NPM_TOKEN secret); unticked is the dry run
+        description: Publish the checked tarballs to npm (main only; cdilga or olivercoad approve the npm environment); unticked is the dry run
         type: boolean
         default: false
 defaults:
@@ -75,29 +77,88 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
+  # Who can publish (operator, 29 November 2026): only cdilga and olivercoad. Three locks, each sufficient alone:
+  # the job runs only from main and only when one of them dispatched it; it runs in the `npm` environment, whose
+  # required reviewers are exactly those two and whose deployment branches are main only; and the npm credential
+  # (the NPM_TOKEN environment secret, or npm trusted publishing bound to this workflow and environment) is
+  # reachable only from a job in that environment. A repository-level NPM_TOKEN is never used.
   publish:
     needs: pack
-    if: inputs.publish
+    if: inputs.publish && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/stylegan-js
     permissions:
       contents: read
-      id-token: write # npm provenance attestation
+      id-token: write # npm provenance attestation and trusted publishing
     steps:
+      - name: Only cdilga or olivercoad may publish
+        env:
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          for who in "$ACTOR" "$TRIGGERING_ACTOR"; do
+            case "$who" in
+              cdilga|olivercoad) ;;
+              *) echo "::error::$who may not publish (allowed: cdilga, olivercoad); nothing was published"; exit 1 ;;
+            esac
+          done
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+          cache: npm
           registry-url: https://registry.npmjs.org
+      - run: npm ci
       - uses: actions/download-artifact@v4
         with:
           name: packages-${{ github.sha }}
           path: out
+      - name: Registry state before
+        run: |
+          for p in stylegan-js browser-model-manager cloudflare-model-host; do
+            echo "$p: $(npm view "$p" versions dist-tags --json 2>/dev/null | tr -d '\n ' || echo 'not published (404)')"
+          done | tee out/reports/registry-before.txt | tee -a "$GITHUB_STEP_SUMMARY"
+      # Dependency order: the manager depends on the engine, the host on the manager. A version already on the
+      # registry with this exact tarball's integrity is skipped, so a rerun after a partial failure finishes the
+      # rest; the same version with different bytes stops the job (published versions are immutable).
       - name: Publish the checked tarballs
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then echo "::error::NPM_TOKEN is not set; nothing was published"; exit 1; fi
-          # Dependency order: the manager depends on the engine, the host on the manager.
           for p in stylegan-js browser-model-manager cloudflare-model-host; do
-            npm publish ./out/"$p"-*.tgz --provenance --access public
+            t=$(ls out/"$p"-[0-9]*.tgz)
+            v=${t#out/"$p"-}; v=${v%.tgz}
+            packed="sha512-$(openssl dgst -sha512 -binary "$t" | base64 -w0)"
+            published=$(npm view "$p@$v" dist.integrity 2>/dev/null || true)
+            if [ "$published" = "$packed" ]; then echo "$p@$v: already published with this tarball; skipped"; continue; fi
+            if [ -n "$published" ]; then echo "::error::$p@$v is on npm with different bytes ($published); stopped"; exit 1; fi
+            if npm publish "./$t" --provenance --access public; then
+              echo "$p@$v: published ($packed)" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error::$p@$v: npm publish failed; later packages were not attempted"; exit 1
+            fi
           done
+      - name: Registry state after
+        if: always()
+        run: |
+          for p in stylegan-js browser-model-manager cloudflare-model-host; do
+            echo "$p: $(npm view "$p" versions dist-tags --json 2>/dev/null | tr -d '\n ' || echo 'not published (404)')"
+          done | tee out/reports/registry-after.txt | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Clean-directory, empty-cache install, import, TypeScript consumers and provenance from the registry
+        run: |
+          # The registry's CDN can lag a fresh publish by a few seconds.
+          for i in 1 2 3 4 5 6; do
+            node scripts/packages/verify-published.mjs --tarballs out --source registry --commit "$GITHUB_SHA" \
+              --repo "$GITHUB_REPOSITORY" --report out/reports/published.json && exit 0
+            sleep 20
+          done
+          exit 1
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: published-${{ github.sha }}
+          path: out/reports
+          retention-days: 90
