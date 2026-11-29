@@ -189,13 +189,21 @@ class Session {
   readonly page: Page;
   readonly touch: boolean;
   readonly profile: FreshChromiumProfile;
+  /** The case running now, named beside any page error. */
+  current = '';
   constructor(name: string, profile: FreshChromiumProfile, page: Page, touch: boolean) {
     this.name = name;
     this.profile = profile;
     this.context = profile.context;
     this.page = page;
     this.touch = touch;
-    page.on('pageerror', (error) => this.errors.push(error.message));
+    page.on('pageerror', (error) => {
+      this.errors.push(error.message);
+      // The stack names the update that threw (a minified React error carries no component); bounded.
+      console.error(
+        `[crop-acceptance:${name}] page error in ${this.current || 'setup'}: ${(error.stack ?? error.message).slice(0, 4000)}`,
+      );
+    });
     page.on('console', (m) => {
       if (m.type() === 'error' && m.text().startsWith('[operation-service listener]')) {
         this.errors.push(m.text());
@@ -645,6 +653,7 @@ function caseRunner(t: TestContext, session: Session) {
   return async (name: string, body: () => Promise<void>) => {
     if (only && !only.includes(name)) return;
     await t.test(`${session.name}: ${name}`, async () => {
+      session.current = name;
       // One trace chunk per case, written only when the case fails.
       await session.context.tracing.startChunk();
       try {
@@ -864,6 +873,54 @@ test(
           assert.deepEqual([c.cropOpen, c.cropConfirmed, c.detect, c.e4e], [1, 0, 0, 0]);
           assert.deepEqual(c.requests, { ...zero, app: c.requests.app });
           assert.deepEqual((await readModel(d.page)).inputs[0], before, 'the face is unchanged');
+        });
+
+        // A run of crop-editor keys with no task between them (as Chrome delivers queued input before other work):
+        // each key is its own synchronous render of the whole page. Any of those renders leaving a default-priority
+        // update behind (MUI's adornment effect did, in every face field) is counted by React as a nested update,
+        // and past 50 it threw React #185 (seen in redetection-fails-zoom-2's 65 keys). 120 keys, alternately - and +.
+        await run('editor-key-burst', async () => {
+          const mark = await d.mark();
+          await d.choose(0, [fx.nonSquare]);
+          await d.confirmation();
+          await d.operate(adjustButton());
+          const area = d.dialog.getByRole('application', { name: 'Crop area' });
+          await area.waitFor();
+          await area.focus();
+          const side = () =>
+            d.page.evaluate(
+              () =>
+                (window as unknown as { __elmish: { model: { Crop: { view: { side: number } } } } })
+                  .__elmish.model.Crop.view.side,
+            );
+          const errors = d.errors.length;
+          const keys = await area.evaluate(async (el) => {
+            let handled = 0;
+            for (let i = 0; i < 120; i++) {
+              const key = new KeyboardEvent('keydown', {
+                key: i % 2 ? '+' : '-',
+                bubbles: true,
+                cancelable: true,
+              });
+              el.dispatchEvent(key);
+              if (key.defaultPrevented) handled++;
+              await Promise.resolve();
+            }
+            return handled;
+          });
+          await d.page.evaluate(() => new Promise(requestAnimationFrame));
+          const c = await d.since(mark);
+          d.log({ case: 'editor-key-burst', ...c, keys, errors: d.errors.slice(errors) });
+          assert.deepEqual(d.errors.slice(errors), [], 'no page errors during the key run');
+          assert.equal(keys, 120, 'the editor took every key');
+          const after = await side();
+          await d.page.keyboard.press('-');
+          assert.ok((await side()) < after, 'the editor still answers a key');
+          await d.operate(cancelButton());
+          await okButton().waitFor();
+          await d.operate(cancelButton());
+          await d.dialog.waitFor({ state: 'detached' });
+          assert.deepEqual([c.cropOpen, c.cropConfirmed, c.detect, c.e4e], [1, 0, 0, 0]);
         });
 
         // Over the limits, through the real file entry: one actionable message, zero e4e, zero new faces.

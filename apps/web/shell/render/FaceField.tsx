@@ -15,7 +15,7 @@ import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
 import Tooltip from '@mui/material/Tooltip';
-import { useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
 import type { FaceMode, Input } from './types.ts';
 import { faceInputProblem } from '../../src/controller/derived.ts';
 
@@ -86,6 +86,28 @@ export function FaceField({
   const [anchor, setAnchor] = useState<HTMLDivElement | null>(null); // the start adornment the menu opens from
   const [open, setOpen] = useState(false);
   const burger = useRef<HTMLButtonElement | null>(null);
+  // One element for the life of the field. MUI's InputBase re-runs an effect whenever its startAdornment changes,
+  // calling FormControl's setAdornedStart(true): a no-op, but one that leaves a default-priority update queued
+  // after every commit. Every crop drag step or key re-renders this field behind the crop dialog, so a run of
+  // 50 input events each ended with work still pending, which React counts as an update loop (React #185).
+  const start = useMemo(
+    () => (
+      <InputAdornment position="start" ref={setAnchor}>
+        <Tooltip title="Change mode">
+          <IconButton
+            ref={burger}
+            className="next-adornment"
+            aria-label="Change mode"
+            edge="start"
+            onClick={() => setOpen(true)}
+          >
+            <MenuIcon />
+          </IconButton>
+        </Tooltip>
+      </InputAdornment>
+    ),
+    [],
+  );
   // Choosing Encode image opens this card's file chooser without replacing the existing face.
   const entry = (kind: FaceMode, icon: ReactNode, text: string) => (
     <MenuItem
@@ -207,21 +229,7 @@ export function FaceField({
               ...(item.mode === 'seed' ? { inputMode: 'numeric' as const } : {}),
             },
             input: {
-              startAdornment: (
-                <InputAdornment position="start" ref={setAnchor}>
-                  <Tooltip title="Change mode">
-                    <IconButton
-                      ref={burger}
-                      className="next-adornment"
-                      aria-label="Change mode"
-                      edge="start"
-                      onClick={() => setOpen(true)}
-                    >
-                      <MenuIcon />
-                    </IconButton>
-                  </Tooltip>
-                </InputAdornment>
-              ),
+              startAdornment: start,
               endAdornment: end,
             },
           }}
