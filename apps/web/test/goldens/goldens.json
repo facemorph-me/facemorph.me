@@ -37,11 +37,12 @@
     {
      "id": "shell.preview-strip",
      "selector": "aside.next-preview-strip",
-     "freeze": "parity",
+     "freeze": "declared:production copy (fm-8lq inventory, promotion 29 November 2026): the preview strip says what changed",
      "files": [
       "control/shell.preview-strip/desktop.json",
       "control/shell.preview-strip/phone.json"
-     ]
+     ],
+     "note": "Asserted exactly in shell.e2e.ts (PRODUCTION_STRIP)."
     },
     {
      "id": "shell.header",

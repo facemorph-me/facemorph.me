@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 // @ts-expect-error untyped .mjs module
-import { ALLOW_AUTOMATION, allowed, HOST } from '../../src/Next/analytics.mjs';
+import { ALLOW_AUTOMATION, allowed, HOST, HOSTS } from '../../src/Next/analytics.mjs';
 
 const WEB = fileURLToPath(new URL('../..', import.meta.url));
 const KEY = 'import.meta.env.FACEMORPH_ANALYTICS_ALLOW_AUTOMATION';
@@ -54,4 +54,23 @@ test('outside a test build, analytics refuses under webdriver; the opt-in lifts 
     allowed(env({ webdriver: true, doNotTrack: '1' }), { allowAutomation: true }),
     false,
   );
+});
+
+// Production promotion (29 November 2026): the same build serves facemorph.me and next.facemorph.me, and both count;
+// nothing else does (a lookalike host, plain http, workers.dev, labs or localhost).
+test('analytics loads on facemorph.me and next.facemorph.me only, over https', () => {
+  const at = (hostname: string, protocol = 'https:') =>
+    allowed({ location: { hostname, protocol }, navigator: {} });
+  assert.deepEqual(HOSTS, ['facemorph.me', 'next.facemorph.me']);
+  assert.equal(at('facemorph.me'), true);
+  assert.equal(at('next.facemorph.me'), true);
+  for (const host of [
+    'www.facemorph.me',
+    'labs.facemorph.me',
+    'facemorph-next.cdilga.workers.dev',
+    'localhost',
+    'facemorph.me.evil.example',
+  ])
+    assert.equal(at(host), false, host);
+  assert.equal(at('facemorph.me', 'http:'), false);
 });

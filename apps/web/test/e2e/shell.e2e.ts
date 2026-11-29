@@ -36,14 +36,9 @@ const launch = (engine: string, type: BrowserType) =>
 // Each operated case: what to press, where it must lead.
 const CASES = [
   {
-    id: 'strip-classic',
-    selector: 'aside.next-preview-strip a[href="https://facemorph.me"]',
-    href: /^https:\/\/facemorph\.me\/?$/,
-  },
-  {
-    id: 'strip-retiring',
-    selector: 'aside.next-preview-strip a[href="https://facemorph.me/retirement"]',
-    href: /^https:\/\/facemorph\.me\/retirement$/,
+    id: 'strip-what-changed',
+    selector: 'aside.next-preview-strip a[href="/retirement/"]',
+    href: /^http:\/\/127\.0\.0\.1:\d+\/retirement\/$/,
   },
   {
     id: 'strip-issue',
@@ -84,7 +79,13 @@ const CASES = [
 
 // Declared changes to parity rows (agreed product changes, applied before the exact comparison). Each must be
 // present exactly once, so a missing or doubled change still fails; everything else in the row stays exact.
-type Snap = { tag?: string; classes?: string[]; children?: Snap[] };
+type Snap = {
+  tag?: string;
+  classes?: string[];
+  attrs?: Record<string, string>;
+  text?: string;
+  children?: Snap[];
+};
 // fm-s3o (0fd4cd5): the Report-error link opens this repository's bug-report.yml form; the control's link named
 // next-facemorph.yml. The new template appears exactly once in the row and is compared as the control's.
 const issueTemplate =
@@ -101,8 +102,17 @@ const DECLARED: Record<string, (row: Snap) => Snap> = {
   'shell.preview-strip': issueTemplate('shell.preview-strip'),
   // fm-szbf: a "Privacy & reports" link to the debug-reporting dialog; fm-gbdt: a "Licences and notices" link to
   // the runtime's notices. Both are operated in CASES.
+  // Production copy (fm-8lq, promotion 29 November 2026): the footer's version line drops "Preview".
   'shell.footer': (input) => {
-    const row = issueTemplate('shell.footer')(input);
+    const versioned = JSON.stringify(input);
+    assert.equal(
+      versioned.split('"Version <build>"').length - 1,
+      1,
+      'shell.footer: the declared "Version" line appears exactly once',
+    );
+    const row = issueTemplate('shell.footer')(
+      JSON.parse(versioned.replace('"Version <build>"', '"Preview version <build>"')) as Snap,
+    );
     const added = ['next-footer-privacy', 'next-footer-notices'];
     const removed = new Map(added.map((c) => [c, 0]));
     const strip = (node: Snap): Snap => ({
@@ -125,6 +135,41 @@ const DECLARED: Record<string, (row: Snap) => Snap> = {
     return stripped;
   },
 };
+
+// The production strip (declared row, fm-8lq): what replaced the preview notice, asserted exactly. It says the site
+// runs on the device and when the old API retires, links to /retirement/ and to an issue, and nothing else.
+const PRODUCTION_STRIP = {
+  strong: 'facemorph.me now runs on your device.',
+  lead: 'The old server API retires on Saturday 5 December 2026.',
+  links: [
+    { text: 'What changed', href: '/retirement/' },
+    { text: 'Report an issue', target: '_blank' },
+  ],
+};
+const textOf = (node: Snap): string =>
+  [node.text ?? '', ...(node.children ?? []).map(textOf)].filter(Boolean).join(' ');
+const linksOf = (node: Snap): Snap[] =>
+  node.tag === 'a' ? [node] : (node.children ?? []).flatMap(linksOf);
+function assertProductionStrip(row: Snap, where: string): void {
+  assert.equal(row.attrs?.['aria-label'], 'About the new facemorph.me', `${where}: strip label`);
+  const [lead, links] = row.children ?? [];
+  assert.equal(lead!.children?.[0]?.tag, 'strong', `${where}: strip lead starts in bold`);
+  assert.equal(
+    lead!.children?.[0]?.text,
+    PRODUCTION_STRIP.strong,
+    `${where}: strip lead, bold part`,
+  );
+  assert.equal(lead!.text, PRODUCTION_STRIP.lead, `${where}: strip lead, rest`);
+  const found = linksOf(links!);
+  assert.deepEqual(
+    found.map((a) => a.text),
+    PRODUCTION_STRIP.links.map((l) => l.text),
+    `${where}: strip links`,
+  );
+  assert.equal(found[0]!.attrs?.['href'], '/retirement/', `${where}: What changed link`);
+  assert.equal(found[1]!.attrs?.['target'], '_blank', `${where}: issue link`);
+  assert.doesNotMatch(textOf(row), /preview|classic/i, `${where}: no preview or classic wording`);
+}
 
 let site: Served;
 before(async () => {
@@ -190,6 +235,7 @@ for (const [engine, type] of Object.entries(ENGINES).filter(([e]) => !only || on
             `${engine} ${width}: ${row.id} differs from the control`,
           );
         }
+        assertProductionStrip(rows['shell.preview-strip'] as Snap, `${engine} ${width}`);
         await page.waitForFunction(() =>
           document
             .getAnimations()

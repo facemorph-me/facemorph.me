@@ -11,7 +11,15 @@ import type { DragEvent, ReactNode } from 'react';
 import AnimatedLogo from '../src/public/logo-animated.svg?react';
 import Logo from '../src/public/logo.svg?react';
 import { photoFiles } from '../src/Next/photo-selection.mjs';
-import { CONTACT_EMAIL, GITHUB_REPO, SITE_NAME, issueUrl, sourceVersion } from './links.ts';
+import {
+  API_RETIREMENT_DATE,
+  CONTACT_EMAIL,
+  GITHUB_REPO,
+  RETIREMENT_HREF,
+  SITE_NAME,
+  issueUrl,
+  sourceVersion,
+} from './links.ts';
 import { darkTheme, lightTheme } from './theme.ts';
 
 export function ThemedApp({ children }: { children: ReactNode }) {
@@ -55,14 +63,13 @@ export function Header() {
 
 export function PreviewStrip({ route = '' }: { route?: string }) {
   return (
-    <aside className="next-preview-strip" role="note" aria-label="About this preview">
+    <aside className="next-preview-strip" role="note" aria-label="About the new facemorph.me">
       <span className="next-preview-strip-lead">
-        <strong>Experimental preview</strong> of the next facemorph.me. Everything runs on your
-        device.
+        <strong>facemorph.me now runs on your device.</strong> The old server API retires on{' '}
+        {API_RETIREMENT_DATE}.
       </span>
       <span className="next-preview-strip-links">
-        <a href="https://facemorph.me">Classic facemorph.me</a>
-        <a href="https://facemorph.me/retirement">Its server is retiring</a>
+        <a href={RETIREMENT_HREF}>What changed</a>
         <a href={issueUrl({ route })} target="_blank" rel="noopener">
           Report an issue
         </a>
@@ -101,7 +108,7 @@ export function Footer({ route = '' }: { route?: string }) {
               Privacy &amp; reports
             </Link>
           </p>
-          <p className="next-footer-version">Preview version {sourceVersion()}</p>
+          <p className="next-footer-version">Version {sourceVersion()}</p>
           <p>
             {/* NOTICES_HREF in render/help.ts; inline so the retirement-copy inventory's lines stay put. */}
             <Link

@@ -4,9 +4,11 @@ import {clean, allowed, deviceProperties, inputKind, HOST, MEASUREMENT_ID} from 
 
 const env = (over = {}) => ({location: {hostname: HOST, protocol: 'https:'}, navigator: {}, ...over});
 
-test('only the production host runs analytics', () => {
+// After the production promotion (29 November 2026) facemorph.me serves this app, so it is a production host too.
+test('only the production hosts run analytics', () => {
   assert.equal(allowed(env()), true);
-  for (const hostname of ['localhost', 'labs.facemorph.me', 'facemorph.me', 'tauri.localhost', 'next.facemorph.me.evil.test'])
+  assert.equal(allowed(env({location: {hostname: 'facemorph.me', protocol: 'https:'}})), true);
+  for (const hostname of ['localhost', 'labs.facemorph.me', 'www.facemorph.me', 'tauri.localhost', 'next.facemorph.me.evil.test', 'facemorph.me.evil.test'])
     assert.equal(allowed(env({location: {hostname, protocol: 'https:'}})), false, hostname);
   assert.equal(allowed(env({location: {hostname: HOST, protocol: 'http:'}})), false);
   assert.equal(allowed({}), false);

@@ -32,7 +32,11 @@ async function readEvent(request){
 export default {
  async fetch(request,env){
   const url=new URL(request.url),origin=request.headers.get('origin');
-  let config;try{config=collectorEnvironment(env.DIAGNOSTICS_ENVIRONMENT);}catch{return new Response(null,{status:503});}
+  // The site Worker serves next.facemorph.me and, after the promotion, facemorph.me: with no environment named, a
+  // request to facemorph.me is the production collector and anything else the next one (collectorEndpoint, which
+  // the app uses to choose where it posts). A standalone collector names its environment explicitly.
+  const named=env.DIAGNOSTICS_ENVIRONMENT??(url.hostname==='facemorph.me'?'production':'next');
+  let config;try{config=collectorEnvironment(named);}catch{return new Response(null,{status:503});}
   const origins=new Set(config.origins),endpoint=new URL(config.collector);
   const respond=(status,allowedOrigin=origin)=>reply(status,allowedOrigin,origins);
   if(url.pathname!==endpoint.pathname||url.search||url.hostname!==endpoint.hostname)return respond(404);

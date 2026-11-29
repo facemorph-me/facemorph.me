@@ -30,7 +30,7 @@ export const OUTSIDE_REQUESTS: readonly OutsideRequest[] = [
     host: 'www.googletagmanager.com',
     purpose: 'Google Analytics script (gtag).',
     trigger:
-      'Page idle on https://next.facemorph.me only; never under automation, Do Not Track, Global Privacy Control or Save-Data.',
+      'Page idle on https://facemorph.me or https://next.facemorph.me only; never under automation, Do Not Track, Global Privacy Control or Save-Data.',
   },
   {
     host: '*.google-analytics.com',

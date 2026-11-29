@@ -1,6 +1,6 @@
 // Candidate Product.fs explainSection and FAQ. Copy changes belong to the domain/provider/diagnostics beads.
 import { useEffect } from 'react';
-import { issueUrl } from '../links.ts';
+import { API_RETIREMENT_DATE, RETIREMENT_HREF, SELF_HOST_HREF, issueUrl } from '../links.ts';
 import { helpTopics, type Run } from './help.ts';
 import { MODEL_LICENCES } from './model-licences.ts';
 import { StoredData } from './StoredData.tsx';
@@ -184,17 +184,15 @@ export function Explain({ route = '', reference = '' }: { route?: string; refere
         </p>
       </details>
       <details className="next-faq">
-        <summary>{'What is next.facemorph.me?'}</summary>
+        <summary>{'How does facemorph.me work now?'}</summary>
         <p>
           {
-            "It's an experimental preview of the next facemorph.me. Instead of a server making your faces, everything happens here on your device. The "
+            'Everything happens here on your device: no server makes your faces. Links and results from the old site no longer open, and there are no share links; save the image or video you want to keep.'
           }
-          <a href={'https://facemorph.me'}>{'classic site'}</a>
-          {' still works as it always has while we test this one.'}
         </p>
         <p>
-          {"The classic site's server and API are being retired. "}
-          <a href={'https://facemorph.me/retirement'}>{"Here's why, and what's changing"}</a>
+          {`The old server and its API retire on ${API_RETIREMENT_DATE}. `}
+          <a href={RETIREMENT_HREF}>{"Here's what changed, and why"}</a>
           {'.'}
         </p>
       </details>
@@ -320,13 +318,10 @@ export function Explain({ route = '', reference = '' }: { route?: string; refere
         </p>
       </details>
       <details className="next-faq">
-        <summary>{'Is there an API I can self-host?'}</summary>
+        <summary>{'What happened to the old API? Can I run it myself?'}</summary>
         <p>
-          {'Yes. The server source is at '}
-          <a href={'https://github.com/facemorph-me/checkface'}>
-            {'github.com/facemorph-me/checkface'}
-          </a>
-          {' with setup instructions in its README'}
+          {`The hosted API (api.facemorph.me) stops answering on ${API_RETIREMENT_DATE}. You can run the same server and its original UI yourself with Docker, on an NVIDIA GPU or on CPU: `}
+          <a href={SELF_HOST_HREF}>{'Run your own FaceMorph API'}</a>
           {'.'}
         </p>
         <p>

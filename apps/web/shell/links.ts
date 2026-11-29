@@ -6,6 +6,18 @@ export const SITE_NAME = 'facemorph.me';
 export const CONTACT_EMAIL = 'checkfaceml@gmail.com';
 export const GITHUB_REPO = 'facemorph-me/facemorph.me';
 const ISSUE_REPO = 'https://github.com/facemorph-me/facemorph.me/issues/new';
+/** What changed when facemorph.me moved on-device, the retirement date and how to self-host (apps/web/src/public/retirement). */
+export const RETIREMENT_HREF = '/retirement/';
+/** When the old server API stops answering (operator, 29 November 2026). */
+export const API_RETIREMENT_DATE = 'Saturday 5 December 2026';
+/** The tested self-host distribution of the old server and UI (facemorph.me-classic, branch self-host, fm-fy2.16). */
+export const SELF_HOST_HREF =
+  'https://github.com/facemorph-me/facemorph.me-classic/blob/self-host/self-host/README.md';
+/** The host a report names: the page's own (facemorph.me or next.facemorph.me), else the production host. */
+const siteHost = (): string => {
+  const host = (globalThis as { location?: { hostname?: string } }).location?.hostname ?? '';
+  return /^(?:next\.)?facemorph\.me$/.test(host) ? host : 'facemorph.me';
+};
 
 /** Short commit ('+' when built from a dirty tree), or 'local' for anything that is not a commit. */
 export function sourceVersion(
@@ -50,7 +62,7 @@ export function issueUrl({
     ? reference
     : 'none';
   const summary = [
-    'Site: next.facemorph.me',
+    `Site: ${siteHost()}`,
     `Version: ${version}`,
     `Device: ${device}`,
     `Processing: ${processing}`,

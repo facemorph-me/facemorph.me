@@ -23,7 +23,7 @@ export interface Row {
 
 export const SHELL_ROWS: readonly Row[] = [
   { id: 'shell.root', selector: 'main.next-product', freeze: 'parity', note: 'Root element only (classes, data-next-busy); its content is the other rows and the screens.' },
-  { id: 'shell.preview-strip', selector: 'aside.next-preview-strip', freeze: 'parity' },
+  { id: 'shell.preview-strip', selector: 'aside.next-preview-strip', freeze: 'declared:production copy (fm-8lq inventory, promotion 29 November 2026): the preview strip says what changed', note: 'Asserted exactly in shell.e2e.ts (PRODUCTION_STRIP).' },
   { id: 'shell.header', selector: 'main.next-product > header', freeze: 'parity' },
   { id: 'shell.tagline', selector: 'p.next-tagline', freeze: 'parity' },
   { id: 'shell.footer', selector: 'footer.next-footer', freeze: 'parity', note: "The version line's value is this build's commit; the issue link's version and device fields are the visitor's." },
@@ -51,7 +51,7 @@ export const SNAPSHOT_IN_PAGE = `(rows) => {
     if (Object.keys(attrs).length) node.attrs = attrs;
     if (node.tag === 'svg') return node;
     const text = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').replace(/\\s+/g, ' ').trim()
-      .replace(/^Preview version \\S+$/, 'Preview version <build>');
+      .replace(/^(Preview version|Version) \\S+$/, '$1 <build>');
     if (text) node.text = text;
     if (deep) {
       const children = [...el.children].map((c) => walk(c, true));

@@ -13,6 +13,8 @@ export interface HelpTopic {
   readonly paragraphs: readonly (readonly Run[])[];
 }
 
+import { API_RETIREMENT_DATE, RETIREMENT_HREF, SELF_HOST_HREF } from '../links.ts';
+
 /** Licence and notices page, staged with the runtime by hosting/next-static/stage.py. */
 export const NOTICES_HREF = '/runtime/notices/index.html';
 /** The saved-file format reference (packages/stylegan-js/docs/formats.md, fm-fy2.7): formats, limits, damage. */
@@ -21,7 +23,7 @@ export const FORMATS_HREF =
 
 /** This site's own entry URL (the current origin). */
 export const siteEntry = (): string =>
-  `${(globalThis as { location?: { origin?: string } }).location?.origin ?? 'https://next.facemorph.me'}/`;
+  `${(globalThis as { location?: { origin?: string } }).location?.origin ?? 'https://facemorph.me'}/`;
 
 /**
  * Tested browser/OS rows. This bead templates the list; verify.join (fm-fy2.11) generates the rows and their
@@ -169,15 +171,14 @@ export function helpTopics(entry: string = siteEntry()): readonly HelpTopic[] {
       title: 'Old links, apps and the API',
       paragraphs: [
         [
-          'Links with an old face ID (GUID) from the classic site no longer open a face, and old results did not carry over. The desktop apps are retired and not offered for download. The classic API server is retired too.',
+          'Links with an old face ID (GUID) from the old site no longer open a face, and old results did not carry over. The desktop apps are retired and not offered for download.',
         ],
         [
-          'Its source stays at ',
-          {
-            text: 'github.com/facemorph-me/checkface',
-            href: 'https://github.com/facemorph-me/checkface',
-          },
-          '. Its README describes the classic Docker self-host setup for specialists who want to run it themselves.',
+          `The old server API (api.facemorph.me) retires on ${API_RETIREMENT_DATE}. To keep using it, run it yourself with Docker on an NVIDIA GPU or on CPU: `,
+          { text: 'Run your own FaceMorph API', href: SELF_HOST_HREF },
+          '. More about the change: ',
+          { text: 'what changed', href: RETIREMENT_HREF },
+          '.',
         ],
       ],
     },

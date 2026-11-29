@@ -6,7 +6,7 @@ This checkout does not change the currently deployed collector until a delivery 
 
 `environment.mjs` owns public endpoint/host and exact allowed-origin bindings for `next`,
 `production` and `local`. The reporter imports its endpoint selector from that same module.
-The Worker selects an environment with `DIAGNOSTICS_ENVIRONMENT` (default `next`); unknown
+The Worker selects an environment with `DIAGNOSTICS_ENVIRONMENT` (default: by request host, `production` on facemorph.me and `next` elsewhere); unknown
 values fail closed. It serves only the configured host and `/diagnostics/events` path.
 There is no wildcard or credentialed CORS, public reader, list or deletion endpoint.
 

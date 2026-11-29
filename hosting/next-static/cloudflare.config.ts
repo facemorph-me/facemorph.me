@@ -4,8 +4,9 @@
 // from hosting/publish-targets.json after the single-publisher guard; this file names no target.
 //   SITE_WORKER, SITE_COMPATIBILITY_DATE           Worker name and date (required)
 //   SITE_WORKERS_DEV=1                             also serve on <worker>.<account>.workers.dev (a test target)
-//   SITE_DIAGNOSTICS_BUCKET, SITE_DIAGNOSTICS_NAMESPACE, DIAGNOSTICS_ENVIRONMENT
+//   SITE_DIAGNOSTICS_BUCKET, SITE_DIAGNOSTICS_NAMESPACE
 //                                                  the collector's R2/KV sinks, only for a target that has them
+//   DIAGNOSTICS_ENVIRONMENT                        pin the collector to one host's environment (default: by host)
 import { bindings, defineConfig } from 'cf/config';
 
 const need = (name: string): string => {
@@ -27,7 +28,11 @@ export default defineConfig(() => ({
     env: {
       ASSETS: bindings.assets(),
       FREE_PLAN_CONFIRMED: bindings.text('true'),
-      DIAGNOSTICS_ENVIRONMENT: bindings.text(optional('DIAGNOSTICS_ENVIRONMENT') ?? 'next'),
+      // Unset by default: the Worker then chooses by request host (facemorph.me is the production collector, any other
+      // host the next one; hosting/next-cloudflare/worker.mjs), so one deploy serves both hosts after the promotion.
+      DIAGNOSTICS_ENVIRONMENT: optional('DIAGNOSTICS_ENVIRONMENT')
+        ? bindings.text(need('DIAGNOSTICS_ENVIRONMENT'))
+        : undefined,
       DIAGNOSTICS_R2: optional('SITE_DIAGNOSTICS_BUCKET')
         ? bindings.r2({ name: need('SITE_DIAGNOSTICS_BUCKET') })
         : undefined,

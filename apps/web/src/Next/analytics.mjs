@@ -21,6 +21,9 @@
 //     personalisation, no ad storage.
 //   - Fails open. A blocked script, a missing storage or a bad event never affects the product.
 export const MEASUREMENT_ID = 'G-F5F6JBLJ54';
+/** The production hosts analytics loads on: facemorph.me after the promotion, next.facemorph.me before and beside it. */
+export const HOSTS = ['facemorph.me', 'next.facemorph.me'];
+/** @deprecated The single pre-promotion host; kept for callers that still name it. */
 export const HOST = 'next.facemorph.me';
 export const LINKED_DOMAINS = ['facemorph.me', 'next.facemorph.me'];
 
@@ -92,7 +95,7 @@ export const ALLOW_AUTOMATION = (() => {
 export function allowed(env = globalThis, { allowAutomation = ALLOW_AUTOMATION } = {}) {
   try {
     const { location, navigator: nav } = env;
-    if (!location || location.hostname !== HOST || location.protocol !== 'https:') return false;
+    if (!location || !HOSTS.includes(location.hostname) || location.protocol !== 'https:') return false;
     if (nav?.webdriver && !allowAutomation) return false;
     if (nav?.globalPrivacyControl === true || nav?.doNotTrack === '1' || env.doNotTrack === '1') return false;
     if (nav?.connection?.saveData === true) return false;

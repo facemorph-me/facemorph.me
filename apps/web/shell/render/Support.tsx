@@ -12,6 +12,7 @@ import { isAcquisitionFailure } from '../../src/controller/reducers/jobs.ts';
 import type { Dispatch } from './Dialogs.tsx';
 import { downloadKept, downloadMegabytes as megabytes } from '../../src/controller/derived.ts';
 import { Explain } from './Explain.tsx';
+import { issueUrl } from '../links.ts';
 import { refusalForText } from '../../src/admission/route-admission.ts';
 import { setUsageStats, switchState } from '../facade/usage-stats.ts';
 import type { ReportStatus } from '../facade/bridge.ts';
@@ -41,7 +42,7 @@ export function TestingInvite({
   if (!testingInvited(new URL(url)) || !state.Invite || state.Debug) return null;
   return (
     <section className="next-invite box" role="region" aria-label="Help us with this test">
-      <h2>Thanks for testing FaceMorph</h2>
+      <h2>Help improve FaceMorph</h2>
       <p>
         If anything is slow, wrong or broken, a debug report tells us what happened without you
         having to describe it.
@@ -107,7 +108,10 @@ export function ErrorBox({ state, dispatch, report, reference }: Props) {
         <Button onClick={() => dispatch(msg('DismissError'))}>Dismiss</Button>
       </div>
       <p className="next-error-classic">
-        <a href="https://facemorph.me">Use classic FaceMorph</a> while we fix this.
+        <a href={issueUrl({ route: state.Route, reference })} target="_blank" rel="noopener">
+          Report this problem
+        </a>{' '}
+        if it keeps happening.
       </p>
     </div>
   );

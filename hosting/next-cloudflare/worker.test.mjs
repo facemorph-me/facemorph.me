@@ -97,3 +97,18 @@ test('the collector accepts every consent basis the product records, and nothing
  assert.equal((await worker.fetch(request({...event(),consent:'assumed'}),env)).status,400);
  assert.equal(puts.length,CONSENT_BASES.length);
 });
+
+// Production promotion (29 November 2026): the site Worker serves facemorph.me too, and the app posts there
+// (collectorEndpoint). With no environment named, facemorph.me is the production collector; a standalone collector
+// that names its environment keeps its one host.
+test('The site Worker collects on facemorph.me as the production collector',async()=>{
+ const {puts,env}=store();
+ const on=(host,origin,extra={})=>worker.fetch(new Request(`https://${host}/diagnostics/events`,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json','X-Facemorph-Diagnostics-Consent':'session-v1'},body:JSON.stringify(event())}),{...env,...extra});
+ assert.equal((await on('facemorph.me','https://facemorph.me')).status,204);
+ assert.equal(puts.length,1);
+ assert.equal((await on('facemorph.me','https://next.facemorph.me')).status,403,'production accepts only its own origin');
+ assert.equal((await on('next.facemorph.me','https://facemorph.me')).status,204,'next still accepts the production origin');
+ assert.equal((await on('facemorph.me','https://facemorph.me',{DIAGNOSTICS_ENVIRONMENT:'next'})).status,404,'a named environment keeps its host');
+ assert.equal((await on('www.facemorph.me','https://facemorph.me')).status,404);
+ assert.equal(puts.length,2);
+});

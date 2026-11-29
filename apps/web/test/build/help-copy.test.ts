@@ -92,7 +92,11 @@ const REQUIRED: [string, RegExp][] = [
   ],
   ['retired GUID links', /old face ID \(GUID\)/],
   ['retired native apps', /desktop apps are retired and not offered for download/],
-  ['retired API', /classic API server is retired/],
+  ['retired API', /old server API \(api\.facemorph\.me\) retires on Saturday 5 December 2026/],
+  [
+    'self-host route',
+    /run it yourself with Docker on an NVIDIA GPU or on CPU: Run your own FaceMorph API/,
+  ],
   ['device check guarantees', /does not guarantee the model fits[^.]*nor that work keeps going/],
   ['CPU/WebGPU support', /WebGPU/],
   ['separate photo and video support', /Photos and video are checked separately/],
