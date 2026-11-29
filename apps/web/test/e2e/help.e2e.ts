@@ -53,7 +53,7 @@ const TOPICS: [string, RegExp][] = [
   ],
   [
     'retired GUID/native/API links',
-    /old face ID \(GUID\)[\s\S]*desktop apps are retired[\s\S]*API server is retired/,
+    /old face ID \(GUID\)[\s\S]*desktop apps are retired[\s\S]*old server API retires on Saturday 5 December 2026[\s\S]*Run your own FaceMorph API/,
   ],
   ['device check guarantees', /does not guarantee the model fits[\s\S]*nor that work keeps going/],
 ];
