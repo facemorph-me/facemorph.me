@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Production promotion (fm-fy2.12, runbook action production-promotion): facemorph.me from legacy Vercel (classic
-// master) to the on-device app the facemorph-next Worker already serves at next.facemorph.me. Same mechanism as
-// next.facemorph.me (hosting/next-static/attach-domain.py): the apex A record to Vercel is removed and facemorph.me is
-// attached to facemorph-next as a Workers Custom Domain, so both hosts serve one Worker and one deploy. The existing
-// facemorph.me/stats/* route keeps the statistics Worker in front of /stats/. Then classic deploy.yml (the Vercel
-// publisher) is disabled so only one publisher remains.
+// master) to the on-device app. Production is its own Worker, facemorph-production (hosting/publish-targets.json),
+// deployed first by release.yml site=promote target=production with a green next run's artifact; next.facemorph.me
+// keeps deploying every push for testing (operator, 30 November 2026). Same mechanism as next.facemorph.me
+// (hosting/next-static/attach-domain.py): the apex A record to Vercel is removed and facemorph.me is attached to
+// facemorph-production as a Workers Custom Domain. The existing facemorph.me/stats/* route keeps the statistics Worker
+// in front of /stats/. Then classic deploy.yml (the Vercel publisher) is disabled so only one publisher remains.
 //
 //   node scripts/delivery/promote-production.mjs check      read-only: every precondition and the exact plan
 //   node scripts/delivery/promote-production.mjs go         check, then switch; restores DNS if the attach fails
@@ -24,8 +25,9 @@ import { fileURLToPath } from 'node:url';
 const ACCOUNT = '8f550a622a484c03d9267efd45573583';
 const ZONE = '893772fe7a5a4ee368f71706bc19e609';
 const HOST = 'facemorph.me';
-const WORKER = 'facemorph-next';
-const REFERENCE = 'next.facemorph.me';
+const WORKER = 'facemorph-production';
+// The promoted Worker's own address: what facemorph.me must serve once attached.
+const REFERENCE = 'facemorph-production.cdilga.workers.dev';
 const VERCEL = { type: 'A', name: HOST, content: '76.76.21.21', proxied: false, ttl: 1 };
 const CLASSIC = { repo: 'facemorph-me/facemorph.me-classic', workflow: 'deploy.yml' };
 const STATS_ROUTE = `${HOST}/stats/*`;
@@ -78,7 +80,12 @@ const domains = () => api(`accounts/${ACCOUNT}/workers/domains?hostname=${HOST}`
 const routes = () => api(`zones/${ZONE}/workers/routes`);
 const sha256 = async (url) => {
   const r = await fetch(url, { redirect: 'manual', headers: { 'Cache-Control': 'no-cache' } });
-  const bytes = new Uint8Array(await r.arrayBuffer());
+  // Cloudflare's zone analytics beacon is injected at the edge on zone hosts only (not workers.dev): not the build.
+  const text = (await r.text()).replace(
+    /<script[^>]*static\.cloudflareinsights\.com\/beacon\.min\.js[^>]*><\/script>/g,
+    '',
+  );
+  const bytes = new TextEncoder().encode(text);
   const digest = Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex');
   return {
     status: r.status,
@@ -124,7 +131,7 @@ async function state() {
       workflow.status === 0
         ? workflow.out.trim()
         : `unknown (${workflow.err.trim().slice(0, 120)})`,
-    served: { [HOST]: live, [REFERENCE]: reference, sameAsNext: live.digest === reference.digest },
+    served: { [HOST]: live, [REFERENCE]: reference, samePage: live.digest === reference.digest },
   };
 }
 
@@ -183,13 +190,15 @@ async function go() {
       zone_id: ZONE,
       environment: 'production',
     });
-    log('custom domain: attach facemorph.me -> facemorph-next', true, {
+    log('custom domain: attach facemorph.me -> facemorph-production', true, {
       id: d.id,
       hostname: d.hostname,
       service: d.service,
     });
   } catch (error) {
-    log('custom domain: attach facemorph.me -> facemorph-next', false, { error: String(error) });
+    log('custom domain: attach facemorph.me -> facemorph-production', false, {
+      error: String(error),
+    });
     const restored = await api(`zones/${ZONE}/dns_records`, 'POST', { ...VERCEL, ttl: record.ttl });
     log('dns: restore Vercel A record', true, { id: restored.id });
     return process.exit(1);

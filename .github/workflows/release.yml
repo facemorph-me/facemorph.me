@@ -18,9 +18,9 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: Target in hosting/publish-targets.json (staging is the test target, next the switch)
+        description: Target in hosting/publish-targets.json (staging is the test target, next the switch, production facemorph.me by site=promote)
         type: choice
-        options: [staging, next]
+        options: [staging, next, production]
         default: staging
       publish:
         description: Publish; unticked is the deploy dry run (every step, nothing published)
@@ -53,8 +53,10 @@ permissions:
 # A dispatched rollback has its own group: in the release group it waited 7.5 min behind a push's release (drill run
 # 41009428913), and a newer push's pending run would have replaced it. Its job still queues behind a deploy in progress
 # on the same target (deploy-<target>), so two publications never overlap.
+# A promote to production has its own group too: it deploys an already-qualified artifact to another target, so it
+# neither waits behind nor replaces next's release.
 concurrency:
-  group: ${{ inputs.site == 'rollback' && 'rollback' || 'release' }}
+  group: ${{ inputs.site == 'rollback' && 'rollback' || (inputs.site == 'promote' && inputs.target == 'production') && 'promote-production' || 'release' }}
   cancel-in-progress: false
 env:
   ARTIFACT: next-site-${{ github.sha }}

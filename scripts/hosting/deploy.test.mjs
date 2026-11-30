@@ -36,10 +36,13 @@ before(async () => {
 });
 after(() => proxy.close());
 
-test('guard: the classic-owned target is refused for site and mirror, whatever the variable names', () => {
-  for (const name of ['production'])
+test('guard: a classic-owned target is refused for site and mirror, whatever the variable names', () => {
+  // No real target is classic-owned since the production promotion (30 November 2026): a stand-in keeps the rule tested.
+  const legacy = structuredClone(config);
+  legacy.targets.legacy = { classicOwned: true, site: { origin: 'https://legacy.invalid/' } };
+  for (const name of ['legacy'])
     for (const kinds of [['site'], ['mirror'], ['site', 'mirror']]) {
-      const r = check({ config, name, kinds, allowed: ['next', 'production', 'staging'] });
+      const r = check({ config: legacy, name, kinds, allowed: ['next', 'legacy', 'staging'] });
       assert.equal(r.ok, false);
       assert.ok(
         r.refused.some((x) => /classic-owned/.test(x)),
@@ -50,9 +53,10 @@ test('guard: the classic-owned target is refused for site and mirror, whatever t
 
 test('guard: a target sharing a classic Worker, bucket or host is refused; the test target only when the variable names it', () => {
   const sneaky = structuredClone(config);
+  sneaky.targets.legacy = { classicOwned: true, site: { origin: 'https://legacy.invalid/' } };
   sneaky.targets.sneaky = {
     classicOwned: false,
-    site: { worker: 'x', origin: 'https://facemorph.me/' },
+    site: { worker: 'x', origin: 'https://legacy.invalid/' },
     mirror: {
       worker: 'y',
       bucket: 'z',
@@ -68,7 +72,7 @@ test('guard: a target sharing a classic Worker, bucket or host is refused; the t
   });
   assert.equal(r.ok, false);
   assert.ok(
-    r.refused.some((x) => /site facemorph\.me of sneaky/.test(x)),
+    r.refused.some((x) => /site legacy\.invalid of sneaky/.test(x)),
     JSON.stringify(r),
   );
   // Before the handover next was classic's: its Worker, bucket and mirror host were refused to everyone else.
@@ -101,12 +105,18 @@ test('guard: since the candidate-source handover next is published here, only wh
     assert.equal(r.ok, false);
     assert.deepEqual(r.refused, ['FACEMORPH_PUBLISH_TARGETS does not name next']);
   }
-  // production's future Worker (promotionWorker) is not a classic identity; facemorph.me's host still is.
-  assert.equal(config.targets.production.classicOwned, true);
-  assert.equal(config.targets.production.site.worker, undefined);
+  // Since the promotion (30 November 2026) production is published here too, to its own Worker, never next's.
+  assert.equal(config.targets.production.classicOwned, false);
+  assert.equal(config.targets.production.site.worker, 'facemorph-production');
+  assert.notEqual(config.targets.production.site.worker, config.targets.next.site.worker);
+  assert.equal(check({ config, name: 'production', kinds: ['site'], allowed: ['next'] }).ok, false);
+  assert.equal(
+    check({ config, name: 'production', kinds: ['site', 'mirror'], allowed: ['production'] }).ok,
+    true,
+  );
 });
 
-test('guard: a publish attempt (site or mirror) to a classic-owned target is refused before any network call', () => {
+test('guard: a publish attempt (site or mirror) to a target the variable does not name is refused before any network call', () => {
   const at = `http://127.0.0.1:${proxy.address().port}`;
   const home = mkdtempSync(join(tmpdir(), 'guard-'));
   proxied.length = 0;
@@ -119,7 +129,7 @@ test('guard: a publish attempt (site or mirror) to a classic-owned target is ref
           encoding: 'utf8',
           env: {
             ...process.env,
-            FACEMORPH_PUBLISH_TARGETS: 'next,production,staging',
+            FACEMORPH_PUBLISH_TARGETS: 'next,staging',
             // No credentials: and any request that did go out would be recorded by the refusing proxy.
             CLOUDFLARE_API_TOKEN: '',
             HTTP_PROXY: at,
@@ -135,7 +145,7 @@ test('guard: a publish attempt (site or mirror) to a classic-owned target is ref
       assert.equal(r.status, 1, `${step} ${target}: ${r.stderr}`);
       const out = JSON.parse(r.stdout.trim().split('\n').pop());
       assert.equal(out.ok, false);
-      assert.match(out.refused, /publish refused: .*classic-owned/);
+      assert.match(out.refused, /publish refused: .*does not name production/);
     }
   assert.deepEqual(proxied, []);
   rmSync(home, { recursive: true, force: true });
@@ -289,10 +299,11 @@ test('workflow: concurrency, one fixed group per target that never cancels a pub
   );
   assert.doesNotMatch(WORKFLOW, /cancel-in-progress: true/);
   // Releases share one group that never cancels; a dispatched rollback has its own, so it never waits behind a release
-  // (fm-3yqf drill 41009428913). Its deploy-<target> job group still serialises the publications themselves.
+  // (fm-3yqf drill 41009428913), and so does a promote to production (30 November 2026), which deploys another target.
+  // Its deploy-<target> job group still serialises the publications themselves.
   assert.match(
     RELEASE,
-    /^concurrency:\n {2}group: \$\{\{ inputs\.site == 'rollback' && 'rollback' \|\| 'release' \}\}\n {2}cancel-in-progress: false$/m,
+    /^concurrency:\n {2}group: \$\{\{ inputs\.site == 'rollback' && 'rollback' \|\| \(inputs\.site == 'promote' && inputs\.target == 'production'\) && 'promote-production' \|\| 'release' \}\}\n {2}cancel-in-progress: false$/m,
   );
 });
 

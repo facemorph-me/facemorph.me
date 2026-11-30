@@ -1,6 +1,6 @@
 {
   "schema": "facemorph.publish-targets/1",
-  "note": "Where this repository's deploy job (.github/workflows/next-deploy.yml, scripts/hosting/deploy.mjs) and promote.py may publish (fm-6fx6). Exactly one repository publishes a target at a time. scripts/hosting/publish-guard.mjs refuses, before any network call, a target the repository variable FACEMORPH_PUBLISH_TARGETS does not name, a target marked classicOwned, and any target sharing a Worker, bucket or host with a classicOwned one. The candidate-source handover (fm-s3o, 27 October 2026) moved next here: next is no longer classicOwned and classic next-site.yml is disabled. production stays classicOwned until the operator's promotion decision (fm-fy2.12).",
+  "note": "Where this repository's deploy job (.github/workflows/next-deploy.yml, scripts/hosting/deploy.mjs) and promote.py may publish (fm-6fx6). Exactly one repository publishes a target at a time. scripts/hosting/publish-guard.mjs refuses, before any network call, a target the repository variable FACEMORPH_PUBLISH_TARGETS does not name, a target marked classicOwned, and any target sharing a Worker, bucket or host with a classicOwned one. The candidate-source handover (fm-s3o, 27 October 2026) moved next here: next is no longer classicOwned and classic next-site.yml is disabled. production is this repository's since the operator's promotion decision (fm-fy2.12, 30 November 2026): its own Worker, published only by a promote.",
   "variable": "FACEMORPH_PUBLISH_TARGETS",
   "targets": {
     "staging": {
@@ -48,11 +48,23 @@
       }
     },
     "production": {
-      "classicOwned": true,
-      "purpose": "facemorph.me, still classic's legacy Vercel deploy (deploy.yml); production promotion is a separate operator decision (fm-fy2.12). promotionWorker names the Worker facemorph.me will route to after promotion; it is this repository's next Worker and not a classic-owned identity today. Promotion adds it back as the site worker.",
+      "classicOwned": false,
+      "purpose": "facemorph.me (operator, 30 November 2026: promoted now; next stays the place fixes are tested first). Its own Worker, deployed only by release.yml site=promote target=production with a green next run's artifact at its recorded digest, so a push to main changes next and never production. Shares next's runtime mirror (immutable runtime files only) and diagnostics sinks; the collector names the environment by host. workers.dev is on so the promoted Worker can be checked directly; the custom domain facemorph.me is attached by scripts/delivery/promote-production.mjs.",
       "site": {
-        "origin": "https://facemorph.me/",
-        "promotionWorker": "facemorph-next"
+        "worker": "facemorph-production",
+        "origin": "https://facemorph-production.cdilga.workers.dev/",
+        "workersDev": true,
+        "diagnostics": {
+          "bucket": "facemorph-diagnostics",
+          "namespace": "3a71e4ec58354345be24a1e02a3edb82"
+        }
+      },
+      "mirror": {
+        "worker": "facemorph-models",
+        "bucket": "facemorph-runtime-mirror",
+        "origin": "https://models.facemorph.me/",
+        "domain": "models.facemorph.me",
+        "prefixes": "runtime/assets/,runtime/chunks/,runtime/manifests/,runtime/photo/,runtime/encoder-stream/"
       }
     }
   }

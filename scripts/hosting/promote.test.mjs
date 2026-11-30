@@ -367,15 +367,17 @@ test('split contexts still require exactly one successful artifact/UI gate and e
   }
 });
 
-test('a publish to a classic-owned target is refused before any network call, even when the variable names it', () => {
+// No real target is classic-owned since the production promotion (30 November 2026); the classic-owned rule itself is
+// tested with a stand-in in deploy.test.mjs. Production is refused here as any target the variable does not name.
+test('a publish to a target the variable does not name is refused before any network call', () => {
   proxied.length = 0;
   for (const target of ['production']) {
     const p = plant();
     const r = promote(p, ['--publish', '--target', target], {
-      FACEMORPH_PUBLISH_TARGETS: 'next,production,staging',
+      FACEMORPH_PUBLISH_TARGETS: 'next,staging',
     });
     assert.equal(r.status, 1, r.stderr);
-    assert.match(r.out.refused, /classic-owned/);
+    assert.match(r.out.refused, /does not name production/);
     assert.deepEqual(r.commands, [], 'no gh, cf or curl ran');
     rmSync(p.root, { recursive: true, force: true });
   }
