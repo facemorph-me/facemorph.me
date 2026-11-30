@@ -51,7 +51,7 @@ The `cp` assumes `app/` sits at the repository root; adjust the path otherwise. 
 or to try local changes, pack them from the repository root (`npm run build -w packages/stylegan-js -w
 packages/browser-model-manager`, then `npm pack -w packages/stylegan-js -w packages/browser-model-manager
 --pack-destination /tmp/pack`) and install `/tmp/pack/stylegan-js-0.1.0.tgz` and
-`/tmp/pack/browser-model-manager-0.1.0.tgz` instead of the two names.
+`/tmp/pack/browser-model-manager-0.1.1.tgz` instead of the two names.
 
 Serve `app/` over HTTPS with `Cross-Origin-Opener-Policy: same-origin` and
 `Cross-Origin-Embedder-Policy: require-corp`, which the CPU route needs for its threads. Serve the converted model

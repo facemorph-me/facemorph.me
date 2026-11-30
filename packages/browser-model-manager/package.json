@@ -1,6 +1,6 @@
 {
   "name": "browser-model-manager",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Consented acquisition, verification, storage and eviction of browser model assets. Contracts so far (fm-hwh): lifecycle, leases, grants, budgets and the model manifest schema.",
   "license": "MIT",
