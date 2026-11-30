@@ -27,7 +27,7 @@ const ZONE = '893772fe7a5a4ee368f71706bc19e609';
 const HOST = 'facemorph.me';
 const WORKER = 'facemorph-production';
 // The promoted Worker's own address: what facemorph.me must serve once attached.
-const REFERENCE = 'facemorph-production.cdilga.workers.dev';
+const REFERENCE = 'facemorph-production.cdilga.workers.dev'; // the Worker's own address (workers.dev stays on)
 const VERCEL = { type: 'A', name: HOST, content: '76.76.21.21', proxied: false, ttl: 1 };
 const CLASSIC = { repo: 'facemorph-me/facemorph.me-classic', workflow: 'deploy.yml' };
 const STATS_ROUTE = `${HOST}/stats/*`;

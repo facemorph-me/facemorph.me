@@ -49,10 +49,10 @@
     },
     "production": {
       "classicOwned": false,
-      "purpose": "facemorph.me (operator, 30 November 2026: promoted now; next stays the place fixes are tested first). Its own Worker, deployed only by release.yml site=promote target=production with a green next run's artifact at its recorded digest, so a push to main changes next and never production. Shares next's runtime mirror (immutable runtime files only; deployedBy next, so a production deploy never rebinds it) and diagnostics sinks; the collector names the environment by host. workers.dev is on so the promoted Worker can be checked directly; the custom domain facemorph.me is attached by scripts/delivery/promote-production.mjs.",
+      "purpose": "facemorph.me (operator, 30 November 2026: promoted now; next stays the place fixes are tested first). Its own Worker, deployed only by release.yml site=promote target=production with a green next run's artifact at its recorded digest, so a push to main changes next and never production. Shares next's runtime mirror (immutable runtime files only; deployedBy next, so a production deploy never rebinds it) and diagnostics sinks; the collector names the environment by host. facemorph.me was attached as its custom domain by scripts/delivery/promote-production.mjs on 30 November 2026 (it is the origin each promote's live check uses); workers.dev stays on (https://facemorph-production.cdilga.workers.dev/) so the Worker can also be checked directly.",
       "site": {
         "worker": "facemorph-production",
-        "origin": "https://facemorph-production.cdilga.workers.dev/",
+        "origin": "https://facemorph.me/",
         "workersDev": true,
         "diagnostics": {
           "bucket": "facemorph-diagnostics",
