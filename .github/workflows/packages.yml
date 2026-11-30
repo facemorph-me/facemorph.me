@@ -63,11 +63,19 @@ jobs:
           done
           node scripts/packages/check-notices.mjs --profile model-conv-context --input packages/model-conv \
             --image model-conv-notices --report out/reports/notices-model-conv-context.json | tail -1
-      # A ./ path, because npm reads out/x.tgz as a GitHub repository.
-      - name: npm publish --dry-run, each tarball
+      # A ./ path, because npm reads out/x.tgz as a GitHub repository. npm refuses even a dry run of a version already
+      # on the registry, so an unchanged package (one whose version was not bumped) is not dry-run here; the publish job
+      # compares its provenance with the registry's copy instead.
+      - name: npm publish --dry-run, each unpublished tarball
         run: |
           for t in out/*.tgz; do
-            npm publish "./$t" --dry-run --access public 2>&1 | tee out/reports/publish-dry-run-"$(basename "$t" .tgz)".log
+            log=out/reports/publish-dry-run-"$(basename "$t" .tgz)".log
+            id=$(tar -xOzf "$t" package/package.json | node -e 'const p=JSON.parse(require("fs").readFileSync(0));console.log(`${p.name}@${p.version}`)')
+            if [ -n "$(npm view "$id" version 2>/dev/null)" ]; then
+              echo "$id is already published: not dry-run (the publish job compares its provenance)" | tee "$log"
+              continue
+            fi
+            npm publish "./$t" --dry-run --access public 2>&1 | tee "$log"
           done
       - if: always()
         uses: actions/upload-artifact@v4
