@@ -4,11 +4,15 @@
 //   integrity   the installed (and, from the registry, the published) sha512 equals the packed tarball's
 //   import      every export subpath imports under Node
 //   types       a strict TypeScript consumer compiles against the emitted declarations
-//   provenance  (registry only) the npm provenance attestation names --commit and this repository
+//   provenance  (registry only) the npm provenance attestation names this repository and the commit the tarball's own
+//               PROVENANCE.json records (an unchanged package keeps the version published from an earlier commit),
+//               and, with --commit, that commit
 //   signatures  (registry only, advisory) `npm audit signatures` over the whole installed tree, recorded
 // Usage:
-//   node scripts/packages/verify-published.mjs --tarballs <dir with the packed .tgz> --source registry|tarballs \
+//   node scripts/packages/verify-published.mjs --tarballs <dir with the .tgz> --source registry|tarballs \
 //     [--commit <sha>] [--repo facemorph-me/facemorph.me] [--report <file.json>]
+// The directory holds the tarball each version was published from: this build's, or the registry's own for a version
+// an earlier commit published with the same code (packages.yml).
 // `--source tarballs` installs the tarball files themselves: the pre-publish rehearsal of the same checks.
 // Exit 0 when every check of every package passes, 1 otherwise; one JSON line per check, the report at the end.
 import { execFileSync } from 'node:child_process';
@@ -38,14 +42,9 @@ const source = opt('--source');
 const commit = opt('--commit');
 const repo = opt('--repo', 'facemorph-me/facemorph.me');
 const reportPath = opt('--report');
-if (
-  !tarballDir ||
-  !['registry', 'tarballs'].includes(source) ||
-  (source === 'registry' && !commit)
-) {
+if (!tarballDir || !['registry', 'tarballs'].includes(source)) {
   process.stderr.write(
-    'usage: verify-published.mjs --tarballs <dir> --source registry|tarballs [--commit <sha>] [--report <file>]\n' +
-      '(--commit is required with --source registry)\n',
+    'usage: verify-published.mjs --tarballs <dir> --source registry|tarballs [--commit <sha>] [--report <file>]\n',
   );
   process.exit(2);
 }
@@ -93,7 +92,13 @@ const tgz = Object.fromEntries(
     const path = join(tarballDir, file);
     const version = file.slice(p.length + 1, -'.tgz'.length);
     const integrity = `sha512-${createHash('sha512').update(readFileSync(path)).digest('base64')}`;
-    return [p, { path, version, integrity, bytes: readFileSync(path).length }];
+    const recorded = JSON.parse(
+      run('tar', ['-xzOf', path, 'package/PROVENANCE.json']),
+    ).sourceCommit;
+    return [
+      p,
+      { path, version, integrity, bytes: readFileSync(path).length, sourceCommit: recorded },
+    ];
   }),
 );
 
@@ -252,7 +257,11 @@ if (source === 'registry') {
       );
       const dep = statement.predicate.buildDefinition.resolvedDependencies[0];
       const gitCommit = dep.digest.gitCommit;
-      if (gitCommit !== commit) throw new Error(`attested commit ${gitCommit} != ${commit}`);
+      const want = tgz[p].sourceCommit;
+      if (gitCommit !== want)
+        throw new Error(`attested commit ${gitCommit} != the tarball's recorded commit ${want}`);
+      if (commit && gitCommit !== commit)
+        throw new Error(`attested commit ${gitCommit} != ${commit}`);
       if (!dep.uri.includes(`github.com/${repo}`))
         throw new Error(`attested source ${dep.uri} is not ${repo}`);
       const subject = statement.subject[0];

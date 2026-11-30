@@ -123,7 +123,10 @@ jobs:
           done | tee out/reports/registry-before.txt | tee -a "$GITHUB_STEP_SUMMARY"
       # Dependency order: the manager depends on the engine, the host on the manager. A version already on the
       # registry with this exact tarball's integrity is skipped, so a rerun after a partial failure finishes the
-      # rest; the same version with different bytes stops the job (published versions are immutable).
+      # rest. A version already published from an earlier commit whose dist/ is identical (the same distSha256 in
+      # its PROVENANCE.json; only the recorded commit differs) is unchanged code: it is skipped and the registry's
+      # tarball is what the check below verifies. The same version with different code stops the job (published
+      # versions are immutable: a code change is a new version).
       - name: Publish the checked tarballs
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -134,7 +137,17 @@ jobs:
             packed="sha512-$(openssl dgst -sha512 -binary "$t" | base64 -w0)"
             published=$(npm view "$p@$v" dist.integrity 2>/dev/null || true)
             if [ "$published" = "$packed" ]; then echo "$p@$v: already published with this tarball; skipped"; continue; fi
-            if [ -n "$published" ]; then echo "::error::$p@$v is on npm with different bytes ($published); stopped"; exit 1; fi
+            if [ -n "$published" ]; then
+              ours=$(tar -xzOf "$t" package/PROVENANCE.json | jq -r .distSha256)
+              curl -fsSL "$(npm view "$p@$v" dist.tarball)" -o "$t.registry"
+              theirs=$(tar -xzOf "$t.registry" package/PROVENANCE.json | jq -r .distSha256)
+              if [ "$ours" = "$theirs" ]; then
+                mv "$t.registry" "$t"
+                echo "$p@$v: unchanged code (dist $ours), already published; skipped" | tee -a "$GITHUB_STEP_SUMMARY"
+                continue
+              fi
+              echo "::error::$p@$v is on npm with different code (dist $theirs, this build $ours): a change needs a new version; stopped"; exit 1
+            fi
             if npm publish "./$t" --provenance --access public; then
               echo "$p@$v: published ($packed)" | tee -a "$GITHUB_STEP_SUMMARY"
             else
@@ -152,7 +165,7 @@ jobs:
           # A fresh name's first version took about 90 s to appear and longer for its tarball to reach the
           # registry's CDN (29 November 2026), so the whole check is retried for up to 15 minutes.
           for i in $(seq 1 30); do
-            node scripts/packages/verify-published.mjs --tarballs out --source registry --commit "$GITHUB_SHA" \
+            node scripts/packages/verify-published.mjs --tarballs out --source registry \
               --repo "$GITHUB_REPOSITORY" --report out/reports/published.json && exit 0
             sleep 30
           done
