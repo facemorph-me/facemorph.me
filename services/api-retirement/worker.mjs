@@ -18,6 +18,9 @@ import {
 } from './notice.mjs';
 
 export const HOSTS = new Set(['api.facemorph.me', 'e4e.facemorph.me', 'checkface.facemorph.me']);
+/** names.facemorph.me is shut down (operator, 30 November 2026): its names now live at facemorph.me/names/. */
+export const NAMES = 'names.facemorph.me';
+export const NAMES_TARGET = 'https://facemorph.me/names/';
 const DOCS = 'checkface.facemorph.me';
 const JSON_PATHS = /^\/(api\/(encodeimage|hashdata|registerlatent|queue)|status)(\/|$)/;
 const VIDEO_PATHS = /^\/api\/mp4(\/|$)/;
@@ -128,6 +131,11 @@ export async function noticeResponse(request, { fetchImpl = fetch, Rewriter } = 
 
 export default {
   async fetch(request, env) {
+    if (new URL(request.url).hostname === NAMES)
+      return new Response(null, {
+        status: 302,
+        headers: { Location: NAMES_TARGET, 'Cache-Control': 'public, max-age=3600' },
+      });
     if (!HOSTS.has(new URL(request.url).hostname))
       return new Response('Not a retired FaceMorph host.\n', { status: 404 });
     if (switchedOff(env, Date.now())) return offResponse(request);

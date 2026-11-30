@@ -4,6 +4,9 @@
 `checkface.facemorph.me/*` (the hosted API, its photo encoder and the API's documentation site). Its text, date and
 self-host steps are in `notice.mjs`.
 
+It also shuts down `names.facemorph.me` (operator, 30 November 2026): every request there is redirected (302) to
+https://facemorph.me/names/, where the names now live. That host's DNS record is proxied so the route applies.
+
 - **Until switch-off** (Saturday 5 December 2026, 00:00 Melbourne time, `OFF_AT`): each request goes to its origin as
   before. Every response gains `Deprecation`, `Sunset` and `Link` (rel `sunset` and `deprecation`, to
   https://facemorph.me/retirement/), exposed to cross-origin scripts. HTML pages (the docs, the API root) also get a

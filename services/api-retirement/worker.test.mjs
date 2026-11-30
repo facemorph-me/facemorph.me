@@ -129,3 +129,12 @@ test('only the three retired hosts are answered', async () => {
   assert.equal(response.status, 404);
   assert.equal(offResponse(new Request('https://api.facemorph.me/robots.txt')).status, 200);
 });
+
+test('names.facemorph.me is shut down: every path goes to facemorph.me/names/, before and after the API date', async () => {
+  for (const env of [{ MODE: 'notice' }, { MODE: 'off' }, {}])
+    for (const path of ['/', '/alice', '/?name=bob']) {
+      const response = await worker.fetch(new Request(`https://names.facemorph.me${path}`), env);
+      assert.equal(response.status, 302);
+      assert.equal(response.headers.get('Location'), 'https://facemorph.me/names/');
+    }
+});
