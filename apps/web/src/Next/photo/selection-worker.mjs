@@ -1,4 +1,5 @@
 import {Sha256}from'../Assets/sha256.mjs';
+import {onPageSite}from'../../contracts/model-origins.ts';
 import {inspectImage}from'./image-header.mjs';
 import {FAST_NATIVE}from'./native/identity.mjs';
 import {createBrowserModelCache}from'../Assets/model-cache.mjs';
@@ -74,7 +75,7 @@ self.onmessage=async({data})=>{
  const progress=(stage,extra={})=>{if(m){stats.wasmCapacityBytes=m.HEAPU8.buffer.byteLength;stats.sharedMemory=typeof SharedArrayBuffer!=='undefined'&&m.HEAPU8.buffer instanceof SharedArrayBuffer;}postMessage({type:'progress',stage,...extra,stats});};
  const stage=async(name,fn)=>{progress(name);const t=performance.now();try{return await fn();}finally{stats.stages.push({name,ms:performance.now()-t});progress(name+'-complete');}};
  try{
-  const manifest=await stage('alignment-manifest',async()=>{const r=await fetch(data.manifestUrl,{credentials:'omit'});if(!r.ok)throw Error('Photo preprocessing bundle is unavailable.');return r.json();});
+  const manifest=await stage('alignment-manifest',async()=>{const r=await fetch(data.manifestUrl,{credentials:'omit'});if(!r.ok)throw Error('Photo preprocessing bundle is unavailable.');return onPageSite(await r.json(),globalThis.location?.origin??'');});
   if(manifest.schemaVersion!==1||!/^[0-9a-f]{64}$/.test(manifest.preprocessingSha256)||manifest.orientationPolicy!=='legacy-ignore-exif')throw Error('Invalid preprocessing identity.');
   const landmarks=descriptor(manifest.landmarks,data.manifestUrl,100*1024*1024),glue=descriptor(manifest.module,data.manifestUrl,8*1024*1024),wasm=descriptor(manifest.wasm,data.manifestUrl,8*1024*1024);
   if(landmarks.sha256!==LANDMARK_HASH||landmarks.size!==99693937)throw Error('Unexpected landmark model.');

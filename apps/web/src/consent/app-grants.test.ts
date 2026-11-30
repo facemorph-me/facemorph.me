@@ -22,6 +22,7 @@ import {
 import { CHUNK_RETRY_DELAYS_MS } from '../Next/Assets/model-cache.mjs';
 import { collectAssets } from '../Next/browser/acquisition-budget.mjs';
 import { routeAssets } from '../Next/model-inventory.mjs';
+import { onPageSite } from '../contracts/model-origins.ts';
 
 type Asset = { sha256: string; size: number; url: string };
 // bridge-grant.mjs is plain JS: its grants are AcquisitionGrant-shaped objects (with allowances), or null.
@@ -615,6 +616,7 @@ test('the actual worker preflights the complete encoder scope before downloading
   );
   const fetched: string[] = [];
   const context = vm.createContext({
+    onPageSite,
     manifest,
     grants,
     chooseGrant,
@@ -745,6 +747,7 @@ test('actual grant posting freezes photo authority without fetching its descript
   let inspections = 0,
     posts = 0;
   const context = vm.createContext({
+    onPageSite,
     engine: async () => ({
       plan: async () => ({ manifest, route: 'cpu', engine: 'ort' }),
       setGrants: () => {
@@ -788,6 +791,7 @@ test('actual photo preparation propagates descriptor refusals instead of pretend
   assert.ok(functionSource.includes('return ordered'));
   const refused = new GrantRefused('revision-required', stream.sha256);
   const context = vm.createContext({
+    onPageSite,
     manifest,
     collectAssets,
     TextDecoder,

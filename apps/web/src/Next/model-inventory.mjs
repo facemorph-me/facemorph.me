@@ -1,4 +1,5 @@
 import { collectAssets } from './browser/acquisition-budget.mjs';
+import { onPageSite } from '../contracts/model-origins.ts';
 
 // On desktop the WebGPU route runs the direct engine, which reads the block-stream coefficients
 // (manifest.webgl) rather than the ORT split graph; size what the device will actually download.
@@ -16,7 +17,7 @@ export async function photoAssets(manifest, cache) {
   const stored = await cache.peek(descriptor);
   if (!stored) return { assets: unique([...base, descriptor]), estimated: true, extraBytes: manifest.encoder?.size || 0 };
   try {
-    const shards = collectAssets(JSON.parse(await stored.text()));
+    const shards = collectAssets(onPageSite(JSON.parse(await stored.text()), globalThis.location?.origin ?? ''));
     return { assets: unique([...base, descriptor, ...shards]), estimated: false };
   } catch {
     return { assets: unique([...base, descriptor]), estimated: true, extraBytes: manifest.encoder?.size || 0 };

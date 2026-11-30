@@ -13,7 +13,7 @@ import {createAcquisitionBudget,collectAssets} from './acquisition-budget.mjs';
 import {chooseGrant,mergeGrants,widenWithin,BRIDGE_OWNER} from './bridge-grant.mjs';
 import {GrantRefused} from '../../../../../packages/browser-model-manager/src/acquisition/grants.ts';
 import {createExecutionGate} from './execution-gate.mjs';
-import {modelAlternateOrigins} from '../../contracts/model-origins.ts';
+import {modelAlternateOrigins,onPageSite} from '../../contracts/model-origins.ts';
 // Chunks of a model download in flight at once (16 MiB each). Eight gigabytes stated by the device earns four;
 // everything else, including iOS where deviceMemory is undefined, gets two, a 32 MiB window.
 const readAhead=(globalThis.navigator?.deviceMemory||0)>=8?4:2;
@@ -119,7 +119,7 @@ async function photoAssets(){
  const descriptor=manifest.encoderStream;
  if(descriptor){
   add(descriptor);
-  add(admitDescriptor(JSON.parse(new TextDecoder().decode(await bytes(descriptor,currentId,false,{allowUncached:false})))));
+  add(admitDescriptor(onPageSite(JSON.parse(new TextDecoder().decode(await bytes(descriptor,currentId,false,{allowUncached:false}))),globalThis.location?.origin??'')));
  }
  return ordered;
 }
@@ -274,7 +274,7 @@ function cpuThreads(){
 
 const sha256Hex=async values=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new Uint8Array(values.buffer,values.byteOffset,values.byteLength))),x=>x.toString(16).padStart(2,'0')).join('');
 async function encodeStream(tensor,id,qualifiedEncoderSha256,confirmedCropId){
- const started=performance.now();const descriptor=manifest.encoderStream,config=admitDescriptor(JSON.parse(new TextDecoder().decode(await bytes(descriptor,id))));
+ const started=performance.now();const descriptor=manifest.encoderStream,config=admitDescriptor(onPageSite(JSON.parse(new TextDecoder().decode(await bytes(descriptor,id))),globalThis.location?.origin??''));
  planAsset(config);await probePlanned(); // 108 shards, known the moment the descriptor is verified: budget for all of them.
  if(config.sourceEncoderSha256!==descriptor.sourceEncoderSha256||config.sourceEncoderSha256!==manifest.encoder?.sha256||config.preprocessingSha256!==manifest.alignmentSha256||config.preprocessingSha256!==descriptor.preprocessingSha256||config.runtime?.unshared!==true||config.runtime.maxWasmBytes!==268435456)throw Error('Streamed encoder identity mismatch.');
  // fm-dmlz: acquisition and verification of the encoder's shards finish before the encode starts. Each shard is

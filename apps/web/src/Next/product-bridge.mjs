@@ -5,6 +5,7 @@ import {decorateImage,downloadImage,recoverImage,decorateVideo,recoverVideoProje
 import {createPhotoAligner} from './photo/align-photo.mjs';
 import {createBrowserRuntime} from './browser/runtime.mjs';
 import {admitRuntimeManifest} from './browser/runtime-manifest.mjs';
+import {onPageSite} from '../contracts/model-origins.ts';
 import {AdmissionRefused} from './browser/admission.mjs';
 import {createLatentPath,GEOMETRY_VERSION} from './geometry/latent-path.mjs';
 import {blend,blendWithRecipe,BLEND_RECIPE_MAX_SLOTS,FFHQ_1024_DESCRIPTOR} from 'stylegan-js';
@@ -161,7 +162,7 @@ async function engine(){
  if(runtime)return runtime;
  const response=await fetch('/runtime/manifest.json',{cache:'no-cache',signal:active?.signal});if(!response.ok)throw Error('Model setup is unavailable. Please try again shortly.');const raw=await response.arrayBuffer();if(raw.byteLength>4*1024*1024)throw Error('Model manifest is too large.');// A refused pointer (fm-fy2.14) throws before a runtime exists, so the next attempt fetches the pointer again;
  // only an admitted manifest is ever cached with its runtime.
- manifest=admitRuntimeManifest(JSON.parse(new TextDecoder().decode(raw)));const manifestSha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),x=>x.toString(16).padStart(2,'0')).join('');
+ manifest=admitRuntimeManifest(onPageSite(JSON.parse(new TextDecoder().decode(raw)),globalThis.location?.origin??''));const manifestSha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),x=>x.toString(16).padStart(2,'0')).join('');
  runtimeIdentity=manifestSha256;diagnostics.bundle(manifestSha256);
  // The browser adapter rejects missing photo support rather than silently using a server.
  const photoAligner=manifest.photo?createPhotoAligner({manifestUrl:manifest.photo.manifestUrl,workerFactory:()=>new Worker(new URL('./photo/selection-worker.mjs',import.meta.url),{type:'module'})}):null;
@@ -385,7 +386,7 @@ async function pushGrants({strict=false}={}){
     // Discovery can revise the decision, but must not consume a photo's first encode attempt.
     await refreshInventory();
     if(strict&&descriptorText!==null&&descriptorFor===planned.manifest.encoderStream?.sha256)
-     grants=await resolveDiscoveredGrants(grants,descriptorFor,JSON.parse(descriptorText),cache);
+     grants=await resolveDiscoveredGrants(grants,descriptorFor,onPageSite(JSON.parse(descriptorText),globalThis.location?.origin??''),cache);
    }
    if(!approvals.current(snapshot.id))continue;
    service.setGrants(grants);return;

@@ -19,6 +19,8 @@ import {
   MODEL_ALTERNATE_ORIGIN,
   isFacemorphHost,
   modelAlternateOrigins,
+  onPageSite,
+  RUNTIME_SITE_ORIGINS,
 } from '../../src/contracts/model-origins.ts';
 
 test('models.facemorph.me only for facemorph.me and its subdomains', () => {
@@ -238,3 +240,76 @@ test(
     assert.ok(r.rec.requests.length > 0, 'the recording saw the page traffic');
   },
 );
+
+// Production is isolated from the test site (operator, 30 November 2026): the pinned manifests name
+// next.facemorph.me, and a page on facemorph.me must read every runtime file from facemorph.me instead.
+test('a page on facemorph.me reads the pinned runtime from facemorph.me, never next.facemorph.me', () => {
+  const pinned = [
+    'control/d9e37e50a436e9fb7c0c7f973e70adee353c808f48c6a51fa5a9186f1c650a5c',
+    'photo/3cc958b232e8616db831b8429eea4446c990a845738320270b47121a2d2dbdfe',
+    'encoder-stream/417811d879ac9ef5a8714f38a453571d86e7168047e3d22b7d809b74905bf468',
+  ].map((p) =>
+    JSON.parse(
+      readFileSync(
+        new URL(`../../../../import/runtime-manifests/${p}/manifest.json`, import.meta.url),
+        'utf8',
+      ),
+    ),
+  );
+  const urls = (v: unknown): string[] =>
+    typeof v === 'string'
+      ? /^https?:\/\//.test(v)
+        ? [v]
+        : []
+      : Array.isArray(v)
+        ? v.flatMap(urls)
+        : v && typeof v === 'object'
+          ? Object.values(v).flatMap(urls)
+          : [];
+  for (const manifest of pinned) {
+    const before = urls(manifest);
+    assert.ok(before.some((u) => u.startsWith('https://next.facemorph.me/runtime/')));
+    const moved = onPageSite(manifest, 'https://facemorph.me');
+    const after = urls(moved);
+    assert.equal(after.length, before.length);
+    assert.ok(!after.some((u) => u.includes('next.facemorph.me')), 'no file from the test site');
+    after.forEach((u, i) =>
+      assert.equal(u, before[i]!.replace('https://next.facemorph.me/', 'https://facemorph.me/')),
+    );
+    // Digests, sizes and shape are untouched, and the pinned object itself is not modified.
+    assert.equal(
+      JSON.stringify(moved).replaceAll('https://facemorph.me/', 'https://next.facemorph.me/'),
+      JSON.stringify(manifest),
+    );
+    assert.ok(urls(manifest).some((u) => u.startsWith('https://next.facemorph.me/runtime/')));
+    // On next.facemorph.me the same files stay where they are.
+    assert.deepEqual(onPageSite(manifest, 'https://next.facemorph.me'), manifest);
+  }
+});
+
+test('only runtime files on the two sites move, and only for a page on one of them', () => {
+  const v = {
+    a: 'https://next.facemorph.me/runtime/assets/x.bin?v=1',
+    b: 'https://next.facemorph.me/names/',
+    c: 'https://models.facemorph.me/runtime/assets/x.bin',
+    d: 'https://example.com/runtime/x',
+    e: ['https://facemorph.me/runtime/y', 7, null, true],
+    f: 'not a url',
+    g: 'https://next.facemorph.me.example.com/runtime/x',
+  };
+  assert.deepEqual(onPageSite(v, 'https://facemorph.me'), {
+    ...v,
+    a: 'https://facemorph.me/runtime/assets/x.bin?v=1',
+  });
+  assert.deepEqual(onPageSite(v, 'https://next.facemorph.me'), {
+    ...v,
+    e: ['https://next.facemorph.me/runtime/y', 7, null, true],
+  });
+  for (const page of [
+    'http://localhost:4173',
+    'https://facemorph-next-staging.cdilga.workers.dev',
+    'https://labs.facemorph.me',
+  ])
+    assert.equal(onPageSite(v, page), v, page);
+  assert.deepEqual(RUNTIME_SITE_ORIGINS, ['https://facemorph.me', 'https://next.facemorph.me']);
+});
