@@ -29,9 +29,25 @@ async function readEvent(request){
   return [checkedEvent(body)];
  }catch(error){cancel(reader);throw error;}finally{clearTimeout(timer);}
 }
+/**
+ * Countries whose visitors must opt in to debug reporting (operator, 30 November 2026: on by default only where the
+ * law allows it). The EEA (the EU 27, Iceland, Liechtenstein, Norway), the UK and Switzerland: GDPR or its
+ * equivalents. Everywhere else, reporting may start on with a visible off control. An unknown or non-country code
+ * (XX, T1 = Tor) is treated as requiring consent. Not legal advice: a conservative list, widened, never narrowed,
+ * on advice.
+ */
+export const CONSENT_REQUIRED=new Set(['AT','BE','BG','HR','CY','CZ','DK','EE','FI','FR','DE','GR','HU','IE','IT','LV','LT',
+ 'LU','MT','NL','PL','PT','RO','SK','SI','ES','SE','IS','LI','NO','GB','CH']);
+export const consentRequired=country=>!(typeof country==='string'&&/^[A-Z]{2}$/.test(country))||country==='XX'||country==='T1'||CONSENT_REQUIRED.has(country);
+/** GET /diagnostics/region: whether this request's country requires opt-in consent. No other fact is returned. */
+function region(request){
+ if(request.method!=='GET')return new Response(null,{status:405,headers:{'Cache-Control':'no-store'}});
+ return new Response(JSON.stringify({v:1,consentRequired:consentRequired(request.cf?.country)}),{headers:{'Content-Type':'application/json','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
+}
 export default {
  async fetch(request,env){
   const url=new URL(request.url),origin=request.headers.get('origin');
+  if(url.pathname==='/diagnostics/region'&&!url.search)return region(request);
   // The site Worker serves next.facemorph.me and, after the promotion, facemorph.me: with no environment named, a
   // request to facemorph.me is the production collector and anything else the next one (collectorEndpoint, which
   // the app uses to choose where it posts). A standalone collector names its environment explicitly.

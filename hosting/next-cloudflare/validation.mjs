@@ -12,7 +12,7 @@ const fields=new Set('schemaVersion session run event action platform language b
 // closed vocabularies carrying no device detail beyond what provider/platform already say.
 const enums={event:['start','stage','completed','cancelled','failed','interrupted'],action:['faces','morph','project'],errorCode:['cancelled','operation_failed'],platform:['ios','android','macos','windows','linux','other'],browser:['safari','chromium','firefox','other'],provider:['cpu','webgl','webgpu','native-cpu','native-gpu','auto'],gpu:['webgpu','webgl-only','none'],routeOutcome:['admitted','canary-failed','unsupported','start-failed','superseded','interrupted','engine-stopped'],cacheStatus:['quota-exceeded','save-failed','storage-unavailable','missing-after-acquire','repairing','corrupt-removed'],errorKind:['aborted','memory','integrity','network','unsupported','timeout','storage','decode','unknown'],
  // How the sender agreed: closed vocabulary mirrored from reporting.mjs CONSENT_BASES.
- consent:['checkbox','invite','toast','labs-default','legacy','once']};
+ consent:['checkbox','invite','toast','labs-default','region-default','legacy','once']};
 export function checkedEvent(value){
  if(!value||typeof value!=='object'||Array.isArray(value)||value.schemaVersion!==1||Object.keys(value).some(k=>!fields.has(k)))throw Error('fields');
  for(const key of ['session','run',...('device'in value?['device']:[])])if(typeof value[key]!=='string'||!UUID.test(value[key]))throw Error('identity');

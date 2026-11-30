@@ -112,3 +112,19 @@ test('The site Worker collects on facemorph.me as the production collector',asyn
  assert.equal((await on('www.facemorph.me','https://facemorph.me')).status,404);
  assert.equal(puts.length,2);
 });
+test('GET /diagnostics/region says only whether opt-in consent is required, failing closed', async () => {
+  const { consentRequired } = await import('./worker.mjs');
+  const ask = async (country, method = 'GET') => {
+    const req = new Request('https://facemorph.me/diagnostics/region', { method });
+    if (country !== undefined) Object.defineProperty(req, 'cf', { value: { country } });
+    return worker.fetch(req, { FREE_PLAN_CONFIRMED: 'true' });
+  };
+  for (const [country, required] of [['AU', false], ['US', false], ['NZ', false], ['DE', true], ['FR', true], ['GB', true], ['CH', true], ['NO', true], ['XX', true], ['T1', true], ['', true], [undefined, true]]) {
+    const r = await ask(country);
+    assert.equal(r.status, 200, String(country));
+    assert.deepEqual(await r.json(), { v: 1, consentRequired: required }, String(country));
+    assert.equal(r.headers.get('Cache-Control'), 'private, no-store');
+    assert.equal(consentRequired(country), required);
+  }
+  assert.equal((await ask('AU', 'POST')).status, 405);
+});

@@ -23,10 +23,20 @@ const CONSENT='facemorph-debug-consent-v1',DEVICE='facemorph-debug-device-v1',BA
  *   invite       - the ?testing invitation panel
  *   toast        - the first-visit trial-phase prompt
  *   labs-default - on by default on the labs research origin, with a visible off control
+ *   region-default - on by default where the visitor's country does not require opt-in consent (operator,
+ *                  30 November 2026), with the same visible off control; never under GPC or Do Not Track
  *   legacy       - an 'on' stored before this record existed
  *   once         - "Send this report": one failure's records, no standing consent
  */
-export const CONSENT_BASES=['checkbox','invite','toast','labs-default','legacy','once'];
+export const CONSENT_BASES=['checkbox','invite','toast','labs-default','region-default','legacy','once'];
+/** The production hosts whose edge answers /diagnostics/region (hosting/next-cloudflare/worker.mjs). */
+const REGION_HOSTS=new Set(['facemorph.me','next.facemorph.me']);
+/**
+ * Region default runs for the comparison period only (operator, 30 November 2026). From Monday 14 December 2026,
+ * 00:00 Melbourne, debug reporting is opt-in everywhere again: no new region default, and a stored region default
+ * (never an explicit choice) is forgotten, so that visitor is asked like anyone else.
+ */
+export const REGION_DEFAULT_UNTIL=Date.parse('2026-12-14T00:00:00+11:00');
 /** The disclosure a choice was made against. Changing what is collected means bumping this. */
 export const CONSENT_POLICY='trial-2026-10';
 function readChoice(){
@@ -274,9 +284,30 @@ export const diagnostics={
  restore(){
   if(consented)return false;
   const saved=readChoice();
+  if(saved?.choice==='on'&&saved.basis==='region-default'&&Date.now()>=REGION_DEFAULT_UNTIL){try{localStorage.removeItem(CONSENT);}catch{}return false;}
   if(saved?.choice==='on'){begin(saved.basis);notice('enabled');recoverBatch();return true;}
   if(!saved&&labsOrigin()){begin('labs-default');persisted=remember('on','labs-default');notice('enabled');return true;}
   return false;
+ },
+ /**
+  * Where the visitor's country does not require opt-in consent (the site's edge answers, from Cloudflare's country
+  * for the request), a visitor who has never answered starts with reporting on, visibly, with the same off control.
+  * Global Privacy Control, Do Not Track, another host, an unknown country or any failure leaves it off. A later
+  * explicit choice, either way, always wins and is never overwritten.
+  */
+ async regionDefault(fetchImpl=globalThis.fetch){
+  if(Date.now()>=REGION_DEFAULT_UNTIL||consented||readChoice()!==null)return false;
+  try{
+   const nav=globalThis.navigator,loc=globalThis.location;
+   if(nav?.globalPrivacyControl===true||nav?.doNotTrack==='1'||globalThis.doNotTrack==='1')return false;
+   if(!REGION_HOSTS.has(loc?.hostname)||loc?.protocol!=='https:')return false;
+   const response=await fetchImpl('/diagnostics/region',{cache:'no-store',credentials:'omit'});
+   if(!response.ok)return false;
+   const body=await response.json();
+   if(body?.consentRequired!==false)return false;
+  }catch{return false;}
+  if(consented||readChoice()!==null)return false;
+  begin('region-default');persisted=remember('on','region-default');notice('enabled');return true;
  },
  /** Send anything buffered now rather than at the end of the window. */
  flush(){flushBatch();},

@@ -92,8 +92,15 @@ export const ALLOW_AUTOMATION = (() => {
 })();
 
 /** Whether analytics may run here at all. Pure so the rules can be tested. */
-export function allowed(env = globalThis, { allowAutomation = ALLOW_AUTOMATION } = {}) {
+/**
+ * Google Analytics runs only for the comparison period (operator, 30 November 2026): two weeks beside the site's
+ * own statistics, then it stops loading for everyone. From Monday 14 December 2026, 00:00 Melbourne, the
+ * first-party counters in services/stats are the only product analytics; this module's GA code is then removed.
+ */
+export const GA_UNTIL = Date.parse('2026-12-14T00:00:00+11:00');
+export function allowed(env = globalThis, { allowAutomation = ALLOW_AUTOMATION, now = Date.now() } = {}) {
   try {
+    if (now >= GA_UNTIL) return false;
     const { location, navigator: nav } = env;
     if (!location || !HOSTS.includes(location.hostname) || location.protocol !== 'https:') return false;
     if (nav?.webdriver && !allowAutomation) return false;

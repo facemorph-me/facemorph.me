@@ -404,6 +404,11 @@ export const stagedReportCount = (): number =>
  */
 export const restoreDebug = (): boolean => {
   diagnostics.restore();
+  // Asynchronous and best effort: where opt-in consent is not required, reporting turns on (visibly, through the
+  // usual 'diagnostics-enabled' status) once the site's edge has answered (operator, 30 November 2026).
+  void (diagnostics as { regionDefault?: () => Promise<boolean> })
+    .regionDefault?.()
+    .catch?.(() => false);
   return readBoolean(diagnostics.status().enabled, 'restoreDebug');
 };
 export interface ReportStatus {

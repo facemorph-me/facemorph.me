@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {clean, allowed, deviceProperties, inputKind, HOST, MEASUREMENT_ID} from './analytics.mjs';
+import {clean, allowed, deviceProperties, inputKind, HOST, MEASUREMENT_ID, GA_UNTIL} from './analytics.mjs';
 
 const env = (over = {}) => ({location: {hostname: HOST, protocol: 'https:'}, navigator: {}, ...over});
 
@@ -68,4 +68,12 @@ test('start at load queues the tag config and loads the script, without any prod
   assert.equal(other.start(env({location: {hostname: 'labs.facemorph.me', protocol: 'https:'}})), false);
   assert.equal(globalThis.dataLayer.length, 0);
   delete globalThis.document; delete globalThis.requestIdleCallback; delete globalThis.dataLayer;
+});
+
+test('Google Analytics stops for everyone from 14 December 2026, Melbourne midnight (end of the comparison period)', () => {
+  const page = {location: {hostname: 'facemorph.me', protocol: 'https:'}, navigator: {}};
+  assert.equal(new Date(GA_UNTIL).toISOString(), '2026-12-13T13:00:00.000Z');
+  assert.equal(allowed(page, {now: GA_UNTIL - 1}), true);
+  assert.equal(allowed(page, {now: GA_UNTIL}), false);
+  assert.equal(allowed(page, {now: GA_UNTIL + 86400000}), false);
 });

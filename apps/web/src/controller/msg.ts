@@ -16,7 +16,14 @@ import type {
   Progress,
   RequestedProvider,
 } from '../../shell/facade/records.ts';
-export type ConsentBasis = 'checkbox' | 'invite' | 'toast' | 'labs-default' | 'legacy' | 'once';
+export type ConsentBasis =
+  | 'checkbox'
+  | 'invite'
+  | 'toast'
+  | 'labs-default'
+  | 'region-default'
+  | 'legacy'
+  | 'once';
 export interface Payloads {
   CropAdjust: readonly [];
   CropUse: readonly [];

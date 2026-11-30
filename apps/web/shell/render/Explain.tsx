@@ -299,6 +299,11 @@ export function Explain({ route = '', reference = '' }: { route?: string; refere
         </p>
         <p>
           {
+            'Until 14 December 2026, outside the EU, EEA, UK and Switzerland, debug reports start on, unless your browser sends Global Privacy Control or Do Not Track; there they stay off until you turn them on. Either way you can turn them off at any time, and that choice is kept. From 14 December they are off unless you turn them on.'
+          }
+        </p>
+        <p>
+          {
             'After an error you can send just that one report with Send this report; reporting stays off. Turning reporting off stops sending at once and discards anything not yet sent.'
           }
         </p>

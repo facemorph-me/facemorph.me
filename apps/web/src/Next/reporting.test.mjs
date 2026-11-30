@@ -514,3 +514,76 @@ test('turning reporting off does not cancel an approved one-shot, but stops ever
   assert.ok(posts.some(p => p.body.consent === 'once'));
   globalThis.fetch = realFetch;
 });
+
+test('region default (30 November 2026): on only where the edge says consent is not required, never under GPC or DNT, never over a choice', async () => {
+  const answer = (consentRequired, ok = true) => async (url) => {
+    assert.equal(url, '/diagnostics/region');
+    return { ok, json: async () => ({ v: 1, consentRequired }) };
+  };
+  const nav = globalThis.navigator;
+  try {
+    globalThis.location = { hostname: 'facemorph.me', protocol: 'https:' };
+    const on = await fresh();
+    assert.equal(await on.diagnostics.regionDefault(answer(false)), true);
+    assert.equal(on.diagnostics.status().enabled, true);
+    assert.equal(on.diagnostics.status().basis, 'region-default');
+    assert.ok(on.events.some(e => e.status === 'enabled'), 'the on state is announced, never silent');
+    assert.equal(JSON.parse(on.store.get('facemorph-debug-consent-v1')).basis, 'region-default');
+    for (const [label, fetchImpl] of [
+      ['consent required', answer(true)],
+      ['no answer field', async () => ({ ok: true, json: async () => ({}) })],
+      ['edge error', answer(false, false)],
+      ['network failure', async () => { throw new TypeError('offline'); }],
+    ]) {
+      const off = await fresh();
+      assert.equal(await off.diagnostics.regionDefault(fetchImpl), false, label);
+      assert.equal(off.diagnostics.status().enabled, false, label);
+      assert.equal(off.store.get('facemorph-debug-consent-v1'), undefined, `${label}: nothing stored`);
+    }
+    const no = await fresh();
+    no.store.set('facemorph-debug-consent-v1', JSON.stringify({ choice: 'off', basis: 'checkbox' }));
+    assert.equal(await no.diagnostics.regionDefault(answer(false)), false, 'an explicit no wins');
+    assert.equal(no.diagnostics.status().enabled, false);
+    for (const signal of [{ globalPrivacyControl: true }, { doNotTrack: '1' }]) {
+      const gpc = await fresh();
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { ...globalThis.navigator, ...signal } });
+      assert.equal(await gpc.diagnostics.regionDefault(answer(false)), false, JSON.stringify(signal));
+      assert.equal(gpc.diagnostics.status().enabled, false, JSON.stringify(signal));
+    }
+    for (const location of [{ hostname: 'localhost', protocol: 'http:' }, { hostname: 'facemorph-next-staging.cdilga.workers.dev', protocol: 'https:' }]) {
+      globalThis.location = location;
+      const elsewhere = await fresh();
+      assert.equal(await elsewhere.diagnostics.regionDefault(answer(false)), false, location.hostname);
+    }
+  } finally {
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: nav });
+    delete globalThis.location;
+  }
+});
+
+test('the region default ends on 14 December 2026: none new, a stored default is forgotten, an explicit yes stays', async () => {
+  const realNow = Date.now;
+  try {
+    globalThis.location = { hostname: 'facemorph.me', protocol: 'https:' };
+    const answer = async () => ({ ok: true, json: async () => ({ v: 1, consentRequired: false }) });
+    const { REGION_DEFAULT_UNTIL } = await import('./reporting.mjs');
+    assert.equal(new Date(REGION_DEFAULT_UNTIL).toISOString(), '2026-12-13T13:00:00.000Z');
+    Date.now = () => REGION_DEFAULT_UNTIL;
+    const late = await fresh();
+    assert.equal(await late.diagnostics.regionDefault(answer), false, 'no new default from the end date');
+    const stored = await fresh();
+    stored.store.set('facemorph-debug-consent-v1', JSON.stringify({ choice: 'on', basis: 'region-default' }));
+    assert.equal(stored.diagnostics.restore(), false, 'a stored default no longer turns reporting on');
+    assert.equal(stored.store.get('facemorph-debug-consent-v1'), undefined, 'and is forgotten, so the visitor is asked');
+    const chosen = await fresh();
+    chosen.store.set('facemorph-debug-consent-v1', JSON.stringify({ choice: 'on', basis: 'checkbox' }));
+    assert.equal(chosen.diagnostics.restore(), true, 'an explicit yes is kept');
+    Date.now = () => REGION_DEFAULT_UNTIL - 1;
+    const before = await fresh();
+    before.store.set('facemorph-debug-consent-v1', JSON.stringify({ choice: 'on', basis: 'region-default' }));
+    assert.equal(before.diagnostics.restore(), true, 'before the end date a stored default still restores');
+  } finally {
+    Date.now = realNow;
+    delete globalThis.location;
+  }
+});
