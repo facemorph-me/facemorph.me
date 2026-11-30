@@ -23,6 +23,40 @@ export const VOCAB = {
   method: ['save', 'share'],
   // How the models became ready: fetched over the network, or restored from the browser's own cache.
   phase: ['download', 'cache'],
+  // Why and where a job ended without a result (30 November 2026): the app's closed vocabularies
+  // (apps/web/src/analytics/usage-stats.ts STOP_*), with a closed page kept apart from a cancel.
+  stopOutcome: ['cancelled', 'interrupted', 'failed'],
+  stopKind: [
+    'aborted',
+    'storage',
+    'unsupported',
+    'memory',
+    'integrity',
+    'timeout',
+    'network',
+    'decode',
+    'unknown',
+  ],
+  stopStage: [
+    'download',
+    'runtime',
+    'model',
+    'canary',
+    'synthesis',
+    'alignment',
+    'encoder',
+    'encoding',
+    'cache',
+    'video',
+    'export',
+    'photo',
+    'other',
+  ],
+  // The download prompt's funnel, and the features Google Analytics counted that these stats did not.
+  gateScope: ['route', 'photo', 'codec', 'other'],
+  gateDecision: ['shown', 'accepted', 'declined'],
+  useFeature: ['photo_select', 'names'],
+  useOutcome: ['ready', 'invalid', 'cancelled', 'failed'],
 };
 // Histogram buckets in seconds, chosen to span a warm WebGPU face (~0.1 s) to a phone CPU morph (minutes).
 export const BUCKETS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300];
@@ -119,6 +153,30 @@ export function increments(beacon, host = 'next') {
       const kind = pick('kind', e.kind),
         method = pick('method', e.method);
       if (kind && method) add(`fm_web_exports_total{${site},kind="${kind}",method="${method}"}`);
+    } else if (e.t === 'stop') {
+      const action = pick('action', e.action),
+        route = pick('route', e.route) || 'unknown',
+        outcome = pick('stopOutcome', e.outcome);
+      if (!action || !outcome) continue;
+      const kind = pick('stopKind', e.kind) || 'unknown',
+        stage = pick('stopStage', e.stage) || 'other';
+      add(
+        `fm_web_job_stops_total{${site},action="${action}",route="${route}",platform="${platform}",outcome="${outcome}",kind="${kind}",stage="${stage}"}`,
+      );
+    } else if (e.t === 'gate') {
+      const decision = pick('gateDecision', e.decision),
+        scope = pick('gateScope', e.scope) || 'other';
+      if (decision)
+        add(
+          `fm_web_download_prompts_total{${site},platform="${platform}",scope="${scope}",decision="${decision}"}`,
+        );
+    } else if (e.t === 'use') {
+      const feature = pick('useFeature', e.feature),
+        outcome = pick('useOutcome', e.outcome);
+      if (feature && outcome)
+        add(
+          `fm_web_feature_uses_total{${site},platform="${platform}",feature="${feature}",outcome="${outcome}"}`,
+        );
     } else if (e.t === 'model_mb') {
       const cache = pick('cache', e.cache),
         mb = num(e.mb, 4096);
@@ -160,6 +218,15 @@ export function exposition(rows) {
     fm_web_morph_frames_total: ['counter', 'Morph frames produced in the browser.'],
     fm_web_exports_total: ['counter', 'Saved or shared files, by kind and method.'],
     fm_web_model_megabytes_total: ['counter', 'Model megabytes moved on visits, by cache state.'],
+    fm_web_job_stops_total: [
+      'counter',
+      'Browser jobs that ended without a result, by outcome, error kind and the stage they stopped in.',
+    ],
+    fm_web_download_prompts_total: [
+      'counter',
+      'The model download prompt: shown, accepted or declined, by the bundle it asked for.',
+    ],
+    fm_web_feature_uses_total: ['counter', 'Photo picks and names-list uses, by outcome.'],
   };
   const byName = new Map();
   for (const { key, value } of rows) {

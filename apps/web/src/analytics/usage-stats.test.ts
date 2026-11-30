@@ -15,6 +15,12 @@ import {
   platformClass,
   shouldFlush,
   toStatsEvent,
+  STOP_KINDS,
+  STOP_STAGES,
+  GATE_SCOPES,
+  GATE_DECISIONS,
+  USE_FEATURES,
+  USE_OUTCOMES,
   type StatsEnv,
   type StatsEvent,
 } from './usage-stats.ts';
@@ -370,4 +376,85 @@ test('the switch: Off saves the opt-out, drops the queue and stops sending; On r
   sink.record('job', { action: 'face', route: 'cpu', outcome: 'completed', ms: 3 });
   sink.flush();
   assert.equal(sent.length, 1);
+});
+
+test('stops, the download prompt and feature uses map to closed vocabularies the Worker accepts', async () => {
+  const { VOCAB } = (await import('../../../../services/stats/worker.mjs')) as {
+    VOCAB: Record<string, readonly string[]>;
+  };
+  assert.deepEqual([...STOP_KINDS], VOCAB['stopKind']);
+  assert.deepEqual([...STOP_STAGES], VOCAB['stopStage']);
+  assert.deepEqual([...GATE_SCOPES], VOCAB['gateScope']);
+  assert.deepEqual([...GATE_DECISIONS], VOCAB['gateDecision']);
+  assert.deepEqual([...USE_FEATURES], VOCAB['useFeature']);
+  assert.deepEqual([...USE_OUTCOMES], VOCAB['useOutcome']);
+  assert.deepEqual(
+    toStatsEvent(
+      'stop',
+      { action: 'face', route: 'webgpu', outcome: 'failed', kind: 'memory', stage: 'synthesis' },
+      'ios',
+    ),
+    {
+      t: 'stop',
+      action: 'face',
+      route: 'webgpu',
+      platform: 'ios',
+      outcome: 'failed',
+      kind: 'memory',
+      stage: 'synthesis',
+    },
+  );
+  // A page closed mid-download stays apart from a cancel, and the fine stage folds into its group.
+  assert.deepEqual(
+    toStatsEvent(
+      'stop',
+      { action: 'faces', route: 'cpu', outcome: 'interrupted', stage: 'asset-acquisition' },
+      'android',
+    ),
+    {
+      t: 'stop',
+      action: 'face',
+      route: 'cpu',
+      platform: 'android',
+      outcome: 'interrupted',
+      kind: 'aborted',
+      stage: 'download',
+    },
+  );
+  // Free text never passes: an unknown kind or stage becomes the catch-all, an unknown outcome drops the event.
+  assert.deepEqual(
+    toStatsEvent(
+      'stop',
+      { action: 'face', outcome: 'failed', kind: 'TypeError: x', stage: '/home/me' },
+      'desktop',
+    ),
+    {
+      t: 'stop',
+      action: 'face',
+      route: 'unknown',
+      platform: 'desktop',
+      outcome: 'failed',
+      kind: 'unknown',
+      stage: 'other',
+    },
+  );
+  assert.equal(toStatsEvent('stop', { action: 'face', outcome: 'completed' }, 'desktop'), null);
+  assert.deepEqual(toStatsEvent('gate', { decision: 'accepted', scope: 'photo' }, 'desktop'), {
+    t: 'gate',
+    platform: 'desktop',
+    scope: 'photo',
+    decision: 'accepted',
+  });
+  assert.deepEqual(
+    toStatsEvent('gate', { decision: 'shown', scope: 'anything' }, 'ios')?.t,
+    'gate',
+  );
+  assert.equal(toStatsEvent('gate', { decision: 'later' }, 'ios'), null);
+  assert.deepEqual(toStatsEvent('use', { feature: 'names', outcome: 'ready' }, 'android'), {
+    t: 'use',
+    platform: 'android',
+    feature: 'names',
+    outcome: 'ready',
+  });
+  assert.equal(toStatsEvent('use', { feature: 'camera', outcome: 'ready' }, 'android'), null);
 });

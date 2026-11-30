@@ -36,6 +36,77 @@ const ACTIONS: Readonly<Record<string, Action>> = {
 };
 const ROUTES: Readonly<Record<string, Route>> = { cpu: 'cpu', webgpu: 'webgpu', auto: 'auto' };
 const OUTCOMES = ['completed', 'cancelled', 'failed'] as const;
+/** Why a job ended without a result: the diagnostics classifier's closed vocabulary (src/Next/reporting.mjs). */
+export const STOP_KINDS = [
+  'aborted',
+  'storage',
+  'unsupported',
+  'memory',
+  'integrity',
+  'timeout',
+  'network',
+  'decode',
+  'unknown',
+] as const;
+/** Where it ended: the coarse stage groups of reporting.mjs's allowed stages; anything else is 'other'. */
+export const STOP_STAGES = [
+  'download',
+  'runtime',
+  'model',
+  'canary',
+  'synthesis',
+  'alignment',
+  'encoder',
+  'encoding',
+  'cache',
+  'video',
+  'export',
+  'photo',
+  'other',
+] as const;
+const STAGE_GROUP: Readonly<Record<string, (typeof STOP_STAGES)[number]>> = {
+  'asset-acquisition': 'download',
+  'runtime-loading': 'runtime',
+  'route-admitted': 'runtime',
+  'fallback-cpu': 'runtime',
+  'model-loading': 'model',
+  'model-loaded': 'model',
+  'mapping-loading': 'model',
+  mapping: 'model',
+  'mapping-complete': 'model',
+  canary: 'canary',
+  synthesis: 'synthesis',
+  'synthesis-complete': 'synthesis',
+  face: 'synthesis',
+  alignment: 'alignment',
+  'alignment-complete': 'alignment',
+  'photo-align': 'alignment',
+  'encoder-loading': 'encoder',
+  'encoder-loaded': 'encoder',
+  'encoder-correctness-check': 'encoder',
+  'encoder-correctness-complete': 'encoder',
+  encoding: 'encoding',
+  'encoding-complete': 'encoding',
+  'photo-encode': 'encoding',
+  'original-cache-hit': 'cache',
+  'original-cached': 'cache',
+  'original-cache-invalid': 'cache',
+  'cache-unavailable': 'cache',
+  'cache-trouble': 'cache',
+  storage: 'cache',
+  'codec-loading': 'video',
+  morph: 'video',
+  export: 'export',
+  'photo-select': 'photo',
+  'photo-preview': 'photo',
+  'photo-crop': 'photo',
+};
+/** The download prompt (the controller's gate): which bundle it asked for, and what the person did. */
+export const GATE_SCOPES = ['route', 'photo', 'codec', 'other'] as const;
+export const GATE_DECISIONS = ['shown', 'accepted', 'declined'] as const;
+/** Features GA counted that our stats did not: picking a photo and using the names list, with their outcome. */
+export const USE_FEATURES = ['photo_select', 'names'] as const;
+export const USE_OUTCOMES = ['ready', 'invalid', 'cancelled', 'failed'] as const;
 
 export type Platform = 'ios' | 'android' | 'desktop' | 'unknown';
 export type Action = 'face' | 'photo' | 'morph' | 'names' | 'blend';
@@ -58,7 +129,30 @@ export type StatsEvent =
   | { t: 'model_mb'; cache: 'cold'; platform: Platform; mb: number }
   | { t: 'job_warm'; action: Action; route: Route; platform: Platform; ms: number }
   | { t: 'compute'; action: Action; route: Route; platform: Platform; ms: number }
-  | { t: 'model'; phase: 'download' | 'cache'; platform: Platform; ms: number };
+  | { t: 'model'; phase: 'download' | 'cache'; platform: Platform; ms: number }
+  // New kinds (30 November 2026), so no existing metric changes meaning: why and where a job ended without a
+  // result, keeping a closed page ('interrupted') apart from a cancel; and the download prompt's funnel.
+  | {
+      t: 'stop';
+      action: Action;
+      route: Route;
+      platform: Platform;
+      outcome: 'cancelled' | 'interrupted' | 'failed';
+      kind: (typeof STOP_KINDS)[number];
+      stage: (typeof STOP_STAGES)[number];
+    }
+  | {
+      t: 'gate';
+      platform: Platform;
+      scope: (typeof GATE_SCOPES)[number];
+      decision: (typeof GATE_DECISIONS)[number];
+    }
+  | {
+      t: 'use';
+      platform: Platform;
+      feature: (typeof USE_FEATURES)[number];
+      outcome: (typeof USE_OUTCOMES)[number];
+    };
 
 /** The parts of a browser global the sink reads. Every one is optional: a worker or a test has fewer. */
 export interface StatsEnv {
@@ -188,6 +282,39 @@ export function toStatsEvent(kind: string, data: Data, platform: Platform): Stat
     return (k === 'image' || k === 'video') && (m === 'save' || m === 'share')
       ? { t: 'export', kind: k, method: m }
       : null;
+  }
+  if (kind === 'stop') {
+    const action = ACTIONS[String(data['action'])];
+    const outcome = (['cancelled', 'interrupted', 'failed'] as const).find(
+      (o) => o === data['outcome'],
+    );
+    if (!action || !outcome) return null;
+    return {
+      t: 'stop',
+      action,
+      route: ROUTES[String(data['route'])] ?? 'unknown',
+      platform,
+      outcome,
+      kind:
+        STOP_KINDS.find((k) => k === data['kind']) ??
+        (outcome === 'failed' ? 'unknown' : 'aborted'),
+      stage: STAGE_GROUP[String(data['stage'])] ?? 'other',
+    };
+  }
+  if (kind === 'gate') {
+    const decision = GATE_DECISIONS.find((d) => d === data['decision']);
+    if (!decision) return null;
+    return {
+      t: 'gate',
+      platform,
+      scope: GATE_SCOPES.find((s) => s === data['scope']) ?? 'other',
+      decision,
+    };
+  }
+  if (kind === 'use') {
+    const feature = USE_FEATURES.find((f) => f === data['feature']);
+    const outcome = USE_OUTCOMES.find((o) => o === data['outcome']);
+    return feature && outcome ? { t: 'use', platform, feature, outcome } : null;
   }
   if (kind === 'model_mb') {
     const mb = data['mb'];

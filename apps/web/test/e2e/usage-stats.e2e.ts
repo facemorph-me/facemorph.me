@@ -87,7 +87,16 @@ function assertClosed(beacon: Beacon) {
     'job_warm',
     'compute',
     'model',
+    'stop',
+    'gate',
+    'use',
   ];
+  // The kinds added on 30 November 2026 reuse field names (kind, outcome) with their own vocabularies.
+  const own: Record<string, Record<string, string>> = {
+    stop: { outcome: 'stopOutcome', kind: 'stopKind', stage: 'stopStage' },
+    gate: { scope: 'gateScope', decision: 'gateDecision' },
+    use: { feature: 'useFeature', outcome: 'useOutcome' },
+  };
   for (const event of beacon.body.events) {
     assert.ok(kinds.includes(String(event['t'])), `kind ${String(event['t'])}`);
     for (const [key, value] of Object.entries(event)) {
@@ -97,7 +106,7 @@ function assertClosed(beacon: Beacon) {
         continue;
       }
       assert.ok(
-        fields[key]?.includes(String(value)),
+        fields[own[String(event['t'])]?.[key] ?? key]?.includes(String(value)),
         `${String(event['t'])}.${key}=${String(value)}`,
       );
     }
@@ -480,6 +489,14 @@ test(
         ),
         'the morph job',
       );
+      // The first Generate on an empty browser asks to download the model; the session accepts it.
+      for (const decision of ['shown', 'accepted'])
+        assert.ok(
+          all.some(
+            (e) => e['t'] === 'gate' && e['scope'] === 'route' && e['decision'] === decision,
+          ),
+          `the download prompt was ${decision}`,
+        );
       assert.ok(
         all.some((e) => e['t'] === 'export' && e['kind'] === 'image' && e['method'] === 'save'),
       );

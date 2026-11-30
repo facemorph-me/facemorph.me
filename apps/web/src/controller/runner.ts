@@ -25,6 +25,7 @@ import { schedule, scheduled, scheduling } from './reducers/schedule.ts';
 import { createStore, type Store } from './store.ts';
 import { classifyStills, isHeld, stillLog } from '../media/still-entry.ts';
 import { saveFile, shareFile } from '../Next/media.mjs';
+import { downloadPrompt } from '../Next/analytics.mjs';
 import type { ClassifiedStill } from './msg.ts';
 import { subscribeProgress, subscribeDownloads } from './subscriptions.ts';
 import { storedSize } from '../../shell/session/app-storage.ts';
@@ -277,6 +278,20 @@ export function createController(
       multipleFacesMessage: facade.MULTIPLE_FACES_MESSAGE,
     }),
     runEffects,
+  });
+  // The download prompt's funnel for the changeover statistics: shown when the gate opens, then accepted or
+  // declined by the message that closes it. A gate closed any other way (start over, a reset) is neither.
+  let gate = store.getState().Gate;
+  store.subscribe((messageType) => {
+    const next = store.getState().Gate;
+    if (next === gate) return;
+    if (gate && !next) {
+      if (messageType === 'GateAccept') downloadPrompt('accepted', gate[0]);
+      else if (messageType === 'GateCancel') downloadPrompt('declined', gate[0]);
+    }
+    if (next && (!gate || gate[0] !== next[0] || gate[1] !== next[1]))
+      downloadPrompt('shown', next[0]);
+    gate = next;
   });
   function task<T>(
     promise: Promise<T>,

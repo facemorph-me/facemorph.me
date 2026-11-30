@@ -274,3 +274,68 @@ test('host comes from the Origin header, never the body; app defaults to candida
     'fm_web_visits_total{app="monorepo",host="facemorph",platform="android",visit="returning"}',
   ]);
 });
+
+test('stops, the download prompt and feature uses become their own counters (30 November 2026)', () => {
+  const inc = increments(
+    {
+      v: 1,
+      app: 'monorepo',
+      events: [
+        {
+          t: 'stop',
+          action: 'face',
+          route: 'webgpu',
+          platform: 'ios',
+          outcome: 'failed',
+          kind: 'memory',
+          stage: 'synthesis',
+        },
+        {
+          t: 'stop',
+          action: 'photo',
+          route: 'cpu',
+          platform: 'android',
+          outcome: 'interrupted',
+          kind: 'aborted',
+          stage: 'download',
+        },
+        {
+          t: 'stop',
+          action: 'face',
+          route: 'cpu',
+          platform: 'desktop',
+          outcome: 'cancelled',
+          kind: 'secret text',
+          stage: '/home/x',
+        },
+        { t: 'stop', action: 'face', outcome: 'completed' },
+        { t: 'gate', platform: 'desktop', scope: 'route', decision: 'shown' },
+        { t: 'gate', platform: 'desktop', scope: 'route', decision: 'accepted' },
+        { t: 'gate', platform: 'ios', scope: 'whatever', decision: 'declined' },
+        { t: 'gate', platform: 'ios', scope: 'route', decision: 'maybe' },
+        { t: 'use', platform: 'android', feature: 'names', outcome: 'ready' },
+        { t: 'use', platform: 'android', feature: 'other', outcome: 'ready' },
+      ],
+    },
+    'facemorph',
+  );
+  const site = 'app="monorepo",host="facemorph"';
+  assert.deepEqual(Object.fromEntries(inc), {
+    [`fm_web_job_stops_total{${site},action="face",route="webgpu",platform="ios",outcome="failed",kind="memory",stage="synthesis"}`]: 1,
+    [`fm_web_job_stops_total{${site},action="photo",route="cpu",platform="android",outcome="interrupted",kind="aborted",stage="download"}`]: 1,
+    // Unknown words never reach a label: the kind and the stage fall back to their catch-alls.
+    [`fm_web_job_stops_total{${site},action="face",route="cpu",platform="desktop",outcome="cancelled",kind="unknown",stage="other"}`]: 1,
+    [`fm_web_download_prompts_total{${site},platform="desktop",scope="route",decision="shown"}`]: 1,
+    [`fm_web_download_prompts_total{${site},platform="desktop",scope="route",decision="accepted"}`]: 1,
+    [`fm_web_download_prompts_total{${site},platform="ios",scope="other",decision="declined"}`]: 1,
+    [`fm_web_feature_uses_total{${site},platform="android",feature="names",outcome="ready"}`]: 1,
+  });
+  const text = exposition([...inc].map(([key, value]) => ({ key, value })));
+  for (const name of [
+    'fm_web_job_stops_total',
+    'fm_web_download_prompts_total',
+    'fm_web_feature_uses_total',
+  ])
+    assert.match(text, new RegExp(`# TYPE ${name} counter`));
+  for (const key of inc.keys()) assert.ok(key.length <= 300, key);
+});

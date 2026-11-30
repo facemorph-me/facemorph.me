@@ -190,6 +190,8 @@ export function jobFinished({ action, outcome, provider, elapsedMs, errorKind, e
   const extra = context();
   track('job_finish', { attempt_id:attemptId, action, outcome, route: provider, duration_ms: elapsedMs, error_kind: errorKind, error_stage: errorStage, ...extra });
   stat('job', { action, route: provider, outcome, ms: elapsedMs });
+  // Why and where it ended without a result (closed vocabularies), so failures are explained in our own stats.
+  if (outcome !== 'completed') stat('stop', { action, route: provider, outcome, kind: errorKind, stage: errorStage });
   if (action === 'morph' && outcome === 'completed' && extra?.frames) stat('frames', { n: extra.frames });
   if(outcome==='completed')milestone(action==='morph'?'video-ready':'generated-ready');
 
@@ -200,8 +202,10 @@ export function modelsDownloaded({ scope, outcome, sizeMb, durationMs }) {
   if (outcome === 'completed' || outcome === undefined) stat('model_mb', { mb: sizeMb });
 }
 export function exported({ kind, method, outcome, durationMs, fallback }) { track('export', { export_kind: kind, method, outcome, duration_ms:durationMs });if(outcome==='completed'||outcome===undefined)stat('export',{kind,method});if(fallback)operationResult('fallback','completed',durationMs,{reason:'unsupported'}); }
-export function photoSelected({ outcome }) { track('photo_select', { action: 'photo', outcome }); }
-export function namesUsed({ outcome }) { track('names_use', { action: 'names', outcome }); }
+export function photoSelected({ outcome }) { track('photo_select', { action: 'photo', outcome }); stat('use', { feature: 'photo_select', outcome }); }
+export function namesUsed({ outcome }) { track('names_use', { action: 'names', outcome }); stat('use', { feature: 'names', outcome }); }
+/** The download prompt: shown, accepted or declined, for the bundle it asked about (route, photo, codec). */
+export function downloadPrompt(decision, scope) { stat('gate', { decision, scope }); }
 
 /** Classifies what a job was given without keeping any of it: the kind of input, never the input. */
 export function inputKind(inputs = []) {
