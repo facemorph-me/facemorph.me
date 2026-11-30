@@ -37,7 +37,9 @@ jobs:
       - name: Build the site artifact as the release does
         env:
           GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           npm run build:next
           find deploy-next -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > next-site-SHA256SUMS
           printf '%s\n' "$GITHUB_SHA" > next-site-source.txt
