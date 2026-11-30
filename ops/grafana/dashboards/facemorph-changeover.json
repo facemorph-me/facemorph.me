@@ -5,7 +5,7 @@
   "description": "Old hosted-API facemorph.me beside the new in-browser app. Old: server Prometheus counters (job triton_checkface). New: anonymous aggregate counts from the page (job facemorph_web, metrics fm_web_*). Approximate by design. Source: facemorph.me repo ops/grafana.",
   "timezone": "browser",
   "schemaVersion": 38,
-  "version": 4,
+  "version": 5,
   "editable": true,
   "time": {
     "from": "now-90d",
@@ -626,7 +626,7 @@
       "id": 206,
       "type": "timeseries",
       "title": "Time to serve a face (no network, no model loading)",
-      "description": "Old: server time for a face request from arrival to response, including queueing and cache hits, excluding the visitor's network. New: browser time from asking for a face to seeing it, with the models already loaded. Daily averages, log axis.",
+      "description": "Old: the GPU server's mean time per face request, arrival to response, including queueing and its disk-cache hits (about half of requests), excluding the visitor's network; Prometheus kept only the mean. New: request to visible face in the visitor's browser with the models already loaded, as the median and 90th percentile of faces actually computed (WebGPU or CPU route; restored results excluded). Log axis. The blog's percentiles for the old server come from its access log.",
       "datasource": {
         "type": "prometheus",
         "uid": "FAM3SZFGk"
@@ -690,6 +690,36 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FFB357"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "D"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#B877D9"
+                }
+              }
+            ]
           }
         ]
       },
@@ -721,8 +751,28 @@
             "type": "prometheus",
             "uid": "FAM3SZFGk"
           },
-          "expr": "sum(increase(fm_web_job_warm_seconds_sum{app=~\"$app\",host=~\"$host\",action=~\"face|names|blend\"}[1d])) / sum(increase(fm_web_job_warm_seconds_count{app=~\"$app\",host=~\"$host\",action=~\"face|names|blend\"}[1d]))",
-          "legendFormat": "New site (your browser)",
+          "expr": "histogram_quantile(0.5, sum by (le) (increase(fm_web_job_warm_seconds_bucket{app=~\"$app\",host=~\"$host\",action=~\"face|names|blend\",route=\"webgpu\"}[1d])))",
+          "legendFormat": "New, WebGPU, median",
+          "interval": "1d"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FAM3SZFGk"
+          },
+          "expr": "histogram_quantile(0.9, sum by (le) (increase(fm_web_job_warm_seconds_bucket{app=~\"$app\",host=~\"$host\",action=~\"face|names|blend\",route=\"webgpu\"}[1d])))",
+          "legendFormat": "New, WebGPU, 90th percentile",
+          "interval": "1d"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FAM3SZFGk"
+          },
+          "expr": "histogram_quantile(0.5, sum by (le) (increase(fm_web_job_warm_seconds_bucket{app=~\"$app\",host=~\"$host\",action=~\"face|names|blend\",route=\"cpu\"}[1d])))",
+          "legendFormat": "New, CPU, median",
           "interval": "1d"
         }
       ]
@@ -1017,8 +1067,8 @@
     {
       "id": 15,
       "type": "timeseries",
-      "title": "Time to first result, median (new app)",
-      "description": "",
+      "title": "Page open to first result, median (includes the visitor's typing, new app)",
+      "description": "This includes the time a visitor spends reading and typing before asking for a face, so it is not a latency.",
       "datasource": {
         "type": "prometheus",
         "uid": "FAM3SZFGk"
@@ -1113,7 +1163,8 @@
           "expr": "histogram_quantile(0.5, sum by (le, route, platform) (rate(fm_web_job_duration_seconds_bucket{app=~\"$app\",host=~\"$host\",action=\"photo\"}[6h])))",
           "legendFormat": "New app median: {{route}} on {{platform}}"
         }
-      ]
+      ],
+      "description": "Before 1 December 2026 photo runs were counted only for visitors who had turned on debug reporting; from then on, for every visitor."
     },
     {
       "id": 16,
@@ -1214,6 +1265,162 @@
           "refId": "A",
           "expr": "sum by (action, outcome) (increase(fm_web_jobs_total{app=~\"$app\",host=~\"$host\",outcome!=\"completed\"}[1d]))",
           "legendFormat": "{{action}} {{outcome}}"
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Why jobs stopped without a result, per day (new app)",
+      "description": "Jobs that ended without a result, by outcome (cancelled, page closed, failed), the kind of error and the stage it stopped in. Closed vocabularies only. From 1 December 2026.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "FAM3SZFGk"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 107,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 40,
+            "lineWidth": 2,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "interval": "1d",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FAM3SZFGk"
+          },
+          "expr": "sum by (outcome, kind, stage) (increase(fm_web_job_stops_total{app=~\"$app\",host=~\"$host\"}[1d]))",
+          "legendFormat": "{{outcome}} · {{kind}} · {{stage}}",
+          "interval": "1d"
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "The model download prompt per day (new app)",
+      "description": "Shown when a visitor first needs the model; accepted or declined by their answer. Shown minus the two is visitors who left without answering. From 1 December 2026.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "FAM3SZFGk"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 107,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 40,
+            "lineWidth": 2,
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "interval": "1d",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FAM3SZFGk"
+          },
+          "expr": "sum by (decision) (increase(fm_web_download_prompts_total{app=~\"$app\",host=~\"$host\"}[1d]))",
+          "legendFormat": "{{decision}}",
+          "interval": "1d"
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Photo picks and names-list uses per day (new app)",
+      "description": "Picking a photo and using the names list, by outcome. Counted by Google Analytics only until 1 December 2026.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "FAM3SZFGk"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 116,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 40,
+            "lineWidth": 2,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "interval": "1d",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FAM3SZFGk"
+          },
+          "expr": "sum by (feature, outcome) (increase(fm_web_feature_uses_total{app=~\"$app\",host=~\"$host\"}[1d]))",
+          "legendFormat": "{{feature}} · {{outcome}}",
+          "interval": "1d"
         }
       ]
     }

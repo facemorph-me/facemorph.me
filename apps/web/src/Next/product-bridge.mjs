@@ -655,7 +655,8 @@ export function reportReference(){const status=diagnostics.status();return statu
 let photoRun=false;
 function closePhotoRun(status){if(photoRun){diagnostics.finish(status);photoRun=false;}}
 export function photoStage(name,run){
- if(!diagnostics.status().enabled)return run();
+ // Every photo run is reported to the job-end listeners (product analytics and the changeover statistics, closed
+ // vocabularies only), consent or not, as face jobs are; the diagnostics collector itself still sends only with consent.
  if(active){diagnostics.stage(name,{});return run();}
  try{
   if(!photoRun){diagnostics.start('photo');photoRun=true;}

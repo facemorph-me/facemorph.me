@@ -81,7 +81,10 @@ export function increments(beacon, host = 'next') {
   const out = new Map();
   const add = (key, by = 1) => out.set(key, (out.get(key) || 0) + by);
   const observe = (name, labels, seconds) => {
-    for (const le of BUCKETS) if (seconds <= le) add(`${name}_bucket{${labels},le="${le}"}`);
+    // Every bucket of the series, 0 where this value does not reach it: a bucket that first appears later makes
+    // Prometheus's increase() drop its first count, and missing low buckets make histogram_quantile interpolate
+    // from 0. With all buckets present from the first observation, both read true.
+    for (const le of BUCKETS) add(`${name}_bucket{${labels},le="${le}"}`, seconds <= le ? 1 : 0);
     add(`${name}_bucket{${labels},le="+Inf"}`);
     add(`${name}_sum{${labels}}`, seconds);
     add(`${name}_count{${labels}}`);

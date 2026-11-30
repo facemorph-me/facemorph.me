@@ -79,7 +79,8 @@ test('valid beacon becomes aggregate counters only', async () => {
     e.sql.rows.get(
       'fm_web_job_duration_seconds_bucket{app="candidate",host="next",action="photo",route="cpu",platform="ios",le="30"}',
     ),
-    undefined,
+    0,
+    'every bucket exists from the first observation, 0 where the value does not reach it',
   );
   assert.ok(keys.every((k) => k.startsWith('fm_web_')));
   assert.ok(!keys.some((k) => k.includes('203.0.113')), 'no address stored');
