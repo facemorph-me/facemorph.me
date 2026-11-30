@@ -73,14 +73,17 @@
       <div class="card">
         <p>
           On <strong>Saturday 5 December 2026</strong> the hosted API, its photo encoder and the API's
-          documentation site are switched off. There is no replacement API, redirect or proxy at their addresses:
-          requests to them will fail. Until then they keep working as before.
+          documentation site are switched off, for good. Until then they keep working as before, and their pages
+          and responses say when they stop. From that day there is no replacement API, redirect or proxy at their
+          addresses: every request gets a notice that the API is gone, and images from it show that notice instead
+          of a face.
         </p>
       </div>
-      <p>If you call the API from your own code or site, you have two options:</p>
+      <p>If you call the API from your own code or site, move it before then. You have two options:</p>
       <ul>
-        <li><strong>Run it yourself</strong> with Docker (below). It is the same server and the same original
-          UI.</li>
+        <li><strong>Run it yourself</strong> with Docker (below), on a powerful computer, ideally one with an
+          NVIDIA GPU. It is the same server, the same paths and the same original UI, so pointing your code at
+          your own copy is usually the only change.</li>
         <li><strong>Build on the browser engine</strong> that now powers facemorph.me, published on npm as
           <a href="https://www.npmjs.com/package/stylegan-js"><code>stylegan-js</code></a>, with
           <a href="https://www.npmjs.com/package/browser-model-manager"><code>browser-model-manager</code></a>
