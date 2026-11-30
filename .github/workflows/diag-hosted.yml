@@ -1,34 +1,32 @@
 name: diag-hosted
-# Throwaway diagnostic (fm-jzuq, 30 November 2026), branch diag/* only: do functional consent-requests (storage quota)
-# and face-many fail on the ubuntu-26.04 hosted image and pass on ubuntu-24.04, against release run 46257892026's
-# artifact (087a880)? Deploys nothing; delete the branch afterwards.
+# Throwaway diagnostic (fm-jzuq, 30 November 2026), branch diag/* only. Round 2: with the storage-refusal fix
+# (browser-model-manager: an uncancelled AbortError "Failed to write data to data pipe" is a quota refusal), build the
+# site here and run functional consent-requests (storage quota, three times) and face-many on the hosted image where
+# they failed. Deploys nothing; delete the branch afterwards.
 on:
   push:
     branches: ['diag/**']
 permissions:
   contents: read
   actions: read
-env:
-  RUN: '46257892026'
-  ARTIFACT: next-site-087a8806b9862c0cb2b172801cc22e7df8c55529
 jobs:
   probe:
-    name: ${{ matrix.os }} ${{ matrix.suite }}
-    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.suite }} ${{ matrix.rep }}
+    runs-on: ubuntu-latest
     container:
       image: mcr.microsoft.com/playwright:v1.64.1-noble
       options: --ipc=host
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-26.04]
-        suite: [consent-requests, face-many, opfs-probe]
+        include:
+          - { suite: consent-requests, rep: 1 }
+          - { suite: consent-requests, rep: 2 }
+          - { suite: consent-requests, rep: 3 }
+          - { suite: face-many, rep: 1 }
+          - { suite: face-many, rep: 2 }
     steps:
-      - name: Machine
-        run: |
-          uname -a; nproc; free -m; df -h / /tmp /dev/shm 2>/dev/null; cat /proc/pressure/memory 2>/dev/null || true
-          ulimit -a | head -20
       - uses: actions/checkout@v4
       - run: apt-get update -qq && apt-get install -y -qq unzip >/dev/null
       - uses: actions/setup-node@v4
@@ -36,23 +34,18 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci && npm run build
-      - name: OPFS quota probe (16 MB units, 4 lanes, 40 MB quota)
-        if: matrix.suite == 'opfs-probe'
-        working-directory: apps/web
+      - name: Build the site artifact as the release does
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
-          cp ../../.github/diag/opfs-quota.mjs ./.opfs-quota.mjs
-          for lanes in 1 4 8; do node ./.opfs-quota.mjs $lanes 3; done
-      - if: matrix.suite != 'opfs-probe'
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ env.ARTIFACT }}
-          run-id: ${{ env.RUN }}
-          github-token: ${{ github.token }}
-          path: artifact
-      - if: matrix.suite != 'opfs-probe'
-        uses: ./.github/actions/setup-runtime
+          npm run build:next
+          find deploy-next -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > next-site-SHA256SUMS
+          printf '%s\n' "$GITHUB_SHA" > next-site-source.txt
+          node -e 'console.log(JSON.stringify({sourceRepoId: Number(process.argv[1]), repository: process.argv[2], workflow: ".github/workflows/release.yml", runId: Number(process.argv[3]), commit: process.argv[4]}))' \
+            '${{ github.repository_id }}' '${{ github.repository }}' '${{ github.run_id }}' "$GITHUB_SHA" > next-site-provenance.json
+          mkdir artifact && cp -r deploy-next next-site-SHA256SUMS next-site-source.txt next-site-provenance.json next-site-identity.json artifact/
+      - uses: ./.github/actions/setup-runtime
       - name: ${{ matrix.suite }}
-        if: matrix.suite != 'opfs-probe'
         working-directory: apps/web
         env:
           FACEMORPH_DEPLOY_OUT: ${{ github.workspace }}/artifact
@@ -64,8 +57,4 @@ jobs:
         run: |
           pattern=()
           [ "${{ matrix.suite }}" = consent-requests ] && pattern=(--test-name-pattern="storage quota")
-          ( while sleep 60; do echo "[diag] $(date -u +%T) $(df -h / | tail -1 | awk '{print "disk avail " $4}') $(free -m | awk '/Mem:/{print "mem avail " $7 " MB"}')"; done ) &
           node --test --test-timeout=1500000 "${pattern[@]}" test/e2e/${{ matrix.suite }}.e2e.ts
-      - name: Machine after
-        if: always()
-        run: df -h / /tmp; free -m; du -sh /tmp/* 2>/dev/null | sort -h | tail -5

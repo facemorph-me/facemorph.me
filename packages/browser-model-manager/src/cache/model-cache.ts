@@ -133,6 +133,15 @@ const localError = (message: string, local: Local) => Object.assign(new Error(me
 const check = (signal: AbortSignal | undefined) => {
   if (signal?.aborted) throw signal.reason || aborted();
 };
+/** Whether a failed write into the device's storage is the browser refusing it (quota), not a cancellation.
+ * Chromium can reject an OPFS write or a Cache.put that the origin's quota refuses with AbortError "Failed to write
+ * data to data pipe" instead of QuotaExceededError: a race inside the browser, measured on GitHub-hosted runners
+ * (30 November 2026, 1 to 2 of 24 refused 16 MiB writes; fm-jzuq). Nobody cancelled (the signal is not aborted), so it
+ * is a refusal, and the caller may continue without durable storage as for any quota refusal. */
+const storageRefused = (error: unknown, signal: AbortSignal | undefined) => {
+  const name = (error as Err | null)?.name;
+  return name === 'QuotaExceededError' || (name === 'AbortError' && !signal?.aborted);
+};
 
 export function validateAsset(asset: AssetInput): Asset {
   if (
@@ -926,7 +935,7 @@ export function createModelCache({
     try {
       await acquisitionPhase('write', () => shards!.write(unit.sha256, bytes), signal);
     } catch (error) {
-      const quota = (error as Err | null)?.name === 'QuotaExceededError';
+      const quota = storageRefused(error, signal);
       emit({
         status: quota ? 'quota-exceeded' : 'save-failed',
         sha256: asset.sha256,
@@ -1046,8 +1055,11 @@ export function createModelCache({
             commitUnit(asset, unit, await chunk(unit, stop.signal, transfer), stop.signal),
           );
         } catch (error) {
+          // A unit that fails because another unit's failure stopped it reports that first failure: a quota
+          // refusal elsewhere must not reach the caller as this unit's cancellation.
+          const first = stop.signal.aborted && !signal.aborted ? stop.signal.reason : error;
           stop.abort(error);
-          throw error;
+          throw first;
         }
         loaded += unit.size;
         emit({ status: 'progress', sha256: asset.sha256, loaded, bytes: asset.size });
@@ -1352,7 +1364,9 @@ export function createModelCache({
       // A backend can reject before consuming (e.g. quota); cancel the unconsumed network stream.
       if (verified.body && !verified.body.locked)
         await verified.body.cancel(failure).catch(() => {});
-      const quota = (failure as Err | null)?.name === 'QuotaExceededError';
+      const quota = streamFailure
+        ? (streamFailure as Err | null)?.name === 'QuotaExceededError'
+        : storageRefused(error, signal);
       emit({
         status: quota ? 'quota-exceeded' : 'save-failed',
         sha256: asset.sha256,
