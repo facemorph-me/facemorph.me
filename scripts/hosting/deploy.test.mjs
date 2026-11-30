@@ -11,7 +11,7 @@ import { dirname, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { check, loadTargets } from './publish-guard.mjs';
-import { rollback, runtimeFiles, warm } from './deploy.mjs';
+import { mirrorDeploy, rollback, runtimeFiles, warm } from './deploy.mjs';
 
 const REPO = fileURLToPath(new URL('../..', import.meta.url));
 const DEPLOY = join(REPO, 'scripts/hosting/deploy.mjs');
@@ -392,4 +392,15 @@ test('release: every push to main deploys to next behind check.yml; a broken nex
     /needs\.live\.outputs\.broken == 'true' && needs\.deploy\.outputs\.previous != ''/,
   );
   assert.match(RELEASE, /previous=\$\{r\.published \? r\.previousVersion \?\? "" : ""\}/);
+});
+
+test("mirror-deploy: production uses next's mirror unchanged and never redeploys it", async () => {
+  const r = await mirrorDeploy({
+    target: 'production',
+    publish: true,
+    env: { FACEMORPH_PUBLISH_TARGETS: 'production' },
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.published, false);
+  assert.match(r.skipped, /facemorph-models is deployed by next/);
 });

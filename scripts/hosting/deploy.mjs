@@ -372,6 +372,16 @@ function modelHost(args, env = process.env) {
 export async function mirrorDeploy({ target, publish = false, env = process.env }) {
   const t = publish ? assertMayPublish(target, ['mirror'], env) : targetConfig(target);
   const m = t.mirror;
+  // A mirror another target deploys (production shares next's): deploying it here would rebind its upstream and
+  // SITE service binding to this target's Worker. It is used as it is; warm still checks it holds every file.
+  if (m.deployedBy && m.deployedBy !== target)
+    return {
+      step: 'mirror-deploy',
+      ok: true,
+      worker: m.worker,
+      published: false,
+      skipped: `${m.worker} is deployed by ${m.deployedBy}; ${target} uses it unchanged`,
+    };
   const r = await modelHost(
     [
       'mirror-deploy',
