@@ -56,6 +56,7 @@ jobs:
           HOME: /root
           FACE_MANY_WIDTHS: 390,1280
           FACE_MANY_COUNTS: 1,2,3,30
+        shell: bash
         run: |
           pattern=()
           [ "${{ matrix.suite }}" = consent-requests ] && pattern=(--test-name-pattern="storage quota")
