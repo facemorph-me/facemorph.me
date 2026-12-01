@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {clean, allowed, deviceProperties, inputKind, HOST, MEASUREMENT_ID, GA_UNTIL} from './analytics.mjs';
+import {clean, allowed, deviceProperties, inputKind, HOST, MEASUREMENT_ID, GA_UNTIL, setStatsSink, modelArrival, jobStarted, jobFinished, setJobContext, resetVisitForTests, ARRIVAL_KEY} from './analytics.mjs';
 
 const env = (over = {}) => ({location: {hostname: HOST, protocol: 'https:'}, navigator: {}, ...over});
 
@@ -76,4 +76,52 @@ test('Google Analytics stops for everyone from 14 December 2026, Melbourne midni
   assert.equal(allowed(page, {now: GA_UNTIL - 1}), true);
   assert.equal(allowed(page, {now: GA_UNTIL}), false);
   assert.equal(allowed(page, {now: GA_UNTIL + 86400000}), false);
+});
+
+test('a visit reports where its face model came from once, then its faces and each face count it first reaches', () => {
+  const sent = [];
+  setStatsSink((kind, data) => sent.push([kind, data]), () => false);
+  const run = (action, outcome) => { jobStarted({action, provider: 'webgpu', warm: true, target: 'x'}); jobFinished({action, outcome, provider: 'webgpu', elapsedMs: 50}); };
+  const store = new Map(), storage = {getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v)};
+  try {
+    resetVisitForTests();
+    // Faces before the state is known are not attributed to either kind of visit.
+    setJobContext(() => ({faces: 1}));
+    run('face', 'completed');
+    assert.equal(sent.some(([k]) => k === 'arrival_faces'), false);
+    modelArrival('stored', storage);
+    modelArrival('none', storage);
+    assert.deepEqual(sent.filter(([k]) => k === 'arrival'), [['arrival', {models: 'stored', device: 'first'}]]);
+    sent.length = 0;
+    setJobContext(() => ({faces: 4}));
+    run('names', 'completed');
+    setJobContext(() => ({faces: 30}));
+    run('faces', 'cancelled');
+    run('morph', 'completed');
+    setJobContext(() => ({faces: 17}));
+    run('blend', 'completed');
+    // Only completed face-drawing jobs count: 4 then 17, so the visit passes 1, 5 and 20 faces, each once.
+    assert.deepEqual(sent.filter(([k]) => k === 'arrival_faces' || k === 'visit_reach'), [
+      ['arrival_faces', {models: 'stored', n: 4}],
+      ['visit_reach', {models: 'stored', faces: 1}],
+      ['arrival_faces', {models: 'stored', n: 17}],
+      ['visit_reach', {models: 'stored', faces: 5}],
+      ['visit_reach', {models: 'stored', faces: 20}],
+    ]);
+    // The next visit on this browser in the same state is not a new device; a new state is.
+    resetVisitForTests(); sent.length = 0;
+    modelArrival('stored', storage);
+    resetVisitForTests();
+    modelArrival('none', storage);
+    assert.deepEqual(sent.filter(([k]) => k === 'arrival'), [['arrival', {models: 'stored', device: 'again'}], ['arrival', {models: 'none', device: 'first'}]]);
+    assert.equal(store.get(ARRIVAL_KEY + 'stored'), '1');
+    // Storage that refuses never throws into the product; the visit counts as seen.
+    resetVisitForTests(); sent.length = 0;
+    modelArrival('partial', {getItem() { throw Error('denied'); }});
+    assert.deepEqual(sent, [['arrival', {models: 'partial', device: 'again'}]]);
+  } finally {
+    resetVisitForTests();
+    setStatsSink(() => {}, () => false);
+    setJobContext(() => ({}));
+  }
 });

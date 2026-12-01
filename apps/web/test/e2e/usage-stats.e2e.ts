@@ -75,8 +75,11 @@ function assertClosed(beacon: Beacon) {
   assert.equal(beacon.body.app, 'monorepo');
   assert.ok(beacon.bytes <= 3800, `beacon of ${beacon.bytes} bytes`);
   assert.deepEqual(Object.keys(beacon.body).sort(), ['app', 'events', 'v']);
-  const fields: Record<string, readonly string[]> = VOCAB;
-  const numbers = new Set(['ms', 'n', 'mb']);
+  const fields: Record<string, readonly (string | number)[]> = {
+    ...VOCAB,
+    arrivalDevice: ['first', 'again'],
+  };
+  const numbers = new Set(['ms', 'n', 'mb', 'faces']);
   const kinds = [
     'visit',
     'job',
@@ -90,12 +93,19 @@ function assertClosed(beacon: Beacon) {
     'stop',
     'gate',
     'use',
+    'arrival',
+    'arrival_faces',
+    'visit_reach',
   ];
   // The kinds added on 30 November 2026 reuse field names (kind, outcome) with their own vocabularies.
   const own: Record<string, Record<string, string>> = {
     stop: { outcome: 'stopOutcome', kind: 'stopKind', stage: 'stopStage' },
     gate: { scope: 'gateScope', decision: 'gateDecision' },
     use: { feature: 'useFeature', outcome: 'useOutcome' },
+    // 1 December 2026: where a visit's face model came from, and how much the visit used it.
+    arrival: { models: 'arrivalModels', device: 'arrivalDevice' },
+    arrival_faces: { models: 'arrivalModels' },
+    visit_reach: { models: 'arrivalModels' },
   };
   for (const event of beacon.body.events) {
     assert.ok(kinds.includes(String(event['t'])), `kind ${String(event['t'])}`);
@@ -497,6 +507,15 @@ test(
           ),
           `the download prompt was ${decision}`,
         );
+      // An empty browser had nothing stored when the page opened: a downloading visit, this browser's first.
+      assert.ok(
+        all.some((e) => e['t'] === 'arrival' && e['models'] === 'none' && e['device'] === 'first'),
+        'the visit reported that it downloaded its model',
+      );
+      assert.ok(
+        all.some((e) => e['t'] === 'visit_reach' && e['models'] === 'none' && e['faces'] === 1),
+        'the visit reported its first face',
+      );
       assert.ok(
         all.some((e) => e['t'] === 'export' && e['kind'] === 'image' && e['method'] === 'save'),
       );
@@ -580,7 +599,10 @@ for (const { width, height, touch } of [
           hasText: 'Does anything leave my device?',
         });
         assert.ok((await press(page, privacy.locator('summary'), { touch })).inside);
-        assert.match(await privacy.innerText(), /\/stats\/v1, as a same-origin request/);
+        assert.match(
+          await privacy.innerText(),
+          /This site, \/stats\/v1: anonymous usage statistics/,
+        );
         await faq.screenshot({ path: join(results, `faq-${width}.png`) });
         await privacy.screenshot({ path: join(results, `privacy-${width}.png`) });
         const box = switchBox(page);

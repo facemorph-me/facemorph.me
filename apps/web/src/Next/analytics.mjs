@@ -33,7 +33,7 @@ const ENUMS = {
   milestone: ['usable-ui','preview','generated-ready','restored-ready','video-ready','generated-visible','restored-visible','scrubbable','playable-visible'],
   visit_kind: ['first','returning','unknown'],
   operation: ['model-cache','original-cache','frame-cache','restore','crop','selection','alignment','encoding','synthesis','qualification','queue','retry','fallback','desktop-browser','desktop-binary'],
-  reason: ['missing','incompatible','quota','unavailable','rejected','unsupported','unknown'],
+  reason: ['missing','partial','incompatible','quota','unavailable','rejected','unsupported','unknown'],
   metric: ['lcp','interaction-delay','cls','long-task'],
   face_count: ['zero','one','multiple'],
   size_band: ['small','medium','large','unknown'],
@@ -200,6 +200,7 @@ export function jobFinished({ action, outcome, provider, elapsedMs, errorKind, e
   // Why and where it ended without a result (closed vocabularies), so failures are explained in our own stats.
   if (outcome !== 'completed') stat('stop', { action, route: provider, outcome, kind: errorKind, stage: errorStage });
   if (action === 'morph' && outcome === 'completed' && extra?.frames) stat('frames', { n: extra.frames });
+  if (outcome === 'completed') visitFaces(action, extra?.faces);
   if(outcome==='completed')milestone(action==='morph'?'video-ready':'generated-ready');
 
 }
@@ -211,6 +212,37 @@ export function modelsDownloaded({ scope, outcome, sizeMb, durationMs }) {
 export function exported({ kind, method, outcome, durationMs, fallback }) { track('export', { export_kind: kind, method, outcome, duration_ms:durationMs });if(outcome==='completed'||outcome===undefined)stat('export',{kind,method});if(fallback)operationResult('fallback','completed',durationMs,{reason:'unsupported'}); }
 export function photoSelected({ outcome }) { track('photo_select', { action: 'photo', outcome }); stat('use', { feature: 'photo_select', outcome }); }
 export function namesUsed({ outcome }) { track('names_use', { action: 'names', outcome }); stat('use', { feature: 'names', outcome }); }
+// Whether this visit's face model came from the browser's storage or the network (1 December 2026). The state is
+// what the page found stored before it fetched anything; the bridge reports it once, at the visit's first job.
+const ARRIVALS = ['stored', 'partial', 'none'], REACH = [1, 5, 20, 100, 500], FACE_ACTIONS = ['face', 'faces', 'names', 'blend', 'photo'];
+let visitModels = null, facesThisVisit = 0;
+export const ARRIVAL_KEY = 'facemorph-arrival-v1-';
+/**
+ * Once per page load: 'stored' (the face model was already on the device, so this visit draws from storage),
+ * 'partial' or 'none' (this visit downloads it). Google Analytics gets it as the registered model-cache operation,
+ * so devices can be counted; our own counters get it as its own kind.
+ */
+export function modelArrival(state, storage = globalThis.localStorage) {
+  if (visitModels || !ARRIVALS.includes(state)) return;
+  visitModels = state;
+  // The first time this browser starts a visit in this state, so our own counters can count devices with no
+  // identifier: a flag per state in this origin's storage, cleared together with the models it describes.
+  let device = 'again';
+  try { const key = ARRIVAL_KEY + state; if (!storage.getItem(key)) { device = 'first'; storage.setItem(key, '1'); } } catch { /* counted as again */ }
+  track('operation_result', { operation: 'model-cache', outcome: state === 'stored' ? 'hit' : 'miss', reason: state === 'stored' ? undefined : state === 'partial' ? 'partial' : 'missing' });
+  stat('arrival', { models: state, device });
+}
+/** Faces a completed job drew, under its visit's arrival state, and each face count the visit reaches for the first time. */
+function visitFaces(action, faces) {
+  if (!visitModels || !FACE_ACTIONS.includes(action) || !Number.isSafeInteger(faces) || faces <= 0) return;
+  const before = facesThisVisit;
+  facesThisVisit += faces;
+  stat('arrival_faces', { models: visitModels, n: faces });
+  for (const level of REACH) if (before < level && facesThisVisit >= level) stat('visit_reach', { models: visitModels, faces: level });
+}
+/** For tests: forget this visit's arrival state and face count. */
+export function resetVisitForTests() { visitModels = null; facesThisVisit = 0; }
+
 /** The download prompt: shown, accepted or declined, for the bundle it asked about (route, photo, codec). */
 export function downloadPrompt(decision, scope) { stat('gate', { decision, scope }); }
 

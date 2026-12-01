@@ -268,7 +268,7 @@ export function Explain({ route = '', reference = '' }: { route?: string; refere
         <summary>{'What are usage statistics?'}</summary>
         <p>
           {
-            'A few anonymous counts so we can compare this version with the old site: visits by device class (iPhone, Android or desktop) and whether it is a first or returning visit; jobs by kind (face, photo, morph, names, blend), processing mode and how they ended, with how long they took; the time to the first result; model compute time per face; how long the models took to download or load; morph frames; saved or shared files by kind and method; and the model megabytes a first visit downloads.'
+            'A few anonymous counts so we can compare this version with the old site: visits by device class (iPhone, Android or desktop) and whether it is a first or returning visit; jobs by kind (face, photo, morph, names, blend), processing mode and how they ended, with how long they took; the time to the first result; model compute time per face; how long the models took to download or load; morph frames; saved or shared files by kind and method; the model megabytes a first visit downloads; and whether the face model was already stored on this device when the page opened, with how many faces that visit made (this device keeps a note of which it has reported, so it is counted once).'
           }
         </p>
         <p>

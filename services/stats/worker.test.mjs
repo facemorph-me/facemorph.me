@@ -316,6 +316,16 @@ test('stops, the download prompt and feature uses become their own counters (30 
         { t: 'gate', platform: 'ios', scope: 'route', decision: 'maybe' },
         { t: 'use', platform: 'android', feature: 'names', outcome: 'ready' },
         { t: 'use', platform: 'android', feature: 'other', outcome: 'ready' },
+        { t: 'arrival', platform: 'ios', models: 'stored', device: 'first' },
+        { t: 'arrival', platform: 'desktop', models: 'none', device: 'first' },
+        { t: 'arrival', platform: 'desktop', models: 'partial', device: 'whoever' },
+        { t: 'arrival', platform: 'desktop', models: 'evicted', device: 'first' },
+        { t: 'arrival_faces', platform: 'desktop', models: 'stored', n: 37 },
+        { t: 'arrival_faces', platform: 'desktop', models: 'stored', n: 3 },
+        { t: 'arrival_faces', platform: 'desktop', models: 'none', n: 1e9 },
+        { t: 'arrival_faces', platform: 'desktop', models: 'none', n: -1 },
+        { t: 'visit_reach', platform: 'android', models: 'none', faces: 20 },
+        { t: 'visit_reach', platform: 'android', models: 'none', faces: 21 },
       ],
     },
     'facemorph',
@@ -330,12 +340,24 @@ test('stops, the download prompt and feature uses become their own counters (30 
     [`fm_web_download_prompts_total{${site},platform="desktop",scope="route",decision="accepted"}`]: 1,
     [`fm_web_download_prompts_total{${site},platform="ios",scope="other",decision="declined"}`]: 1,
     [`fm_web_feature_uses_total{${site},platform="android",feature="names",outcome="ready"}`]: 1,
+    // An unknown arrival state is dropped, never counted under a made-up label.
+    [`fm_web_model_arrivals_total{${site},platform="ios",models="stored",device="first"}`]: 1,
+    [`fm_web_model_arrivals_total{${site},platform="desktop",models="none",device="first"}`]: 1,
+    [`fm_web_model_arrivals_total{${site},platform="desktop",models="partial",device="again"}`]: 1,
+    // Faces add up per state; a count is capped at one job's bound and a nonsense one is dropped.
+    [`fm_web_arrival_faces_total{${site},platform="desktop",models="stored"}`]: 40,
+    [`fm_web_arrival_faces_total{${site},platform="desktop",models="none"}`]: 4096,
+    // Only the fixed face counts become labels.
+    [`fm_web_visit_faces_reached_total{${site},platform="android",models="none",faces="20"}`]: 1,
   });
   const text = exposition([...inc].map(([key, value]) => ({ key, value })));
   for (const name of [
     'fm_web_job_stops_total',
     'fm_web_download_prompts_total',
     'fm_web_feature_uses_total',
+    'fm_web_model_arrivals_total',
+    'fm_web_arrival_faces_total',
+    'fm_web_visit_faces_reached_total',
   ])
     assert.match(text, new RegExp(`# TYPE ${name} counter`));
   for (const key of inc.keys()) assert.ok(key.length <= 300, key);

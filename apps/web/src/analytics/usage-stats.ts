@@ -107,6 +107,13 @@ export const GATE_DECISIONS = ['shown', 'accepted', 'declined'] as const;
 /** Features GA counted that our stats did not: picking a photo and using the names list, with their outcome. */
 export const USE_FEATURES = ['photo_select', 'names'] as const;
 export const USE_OUTCOMES = ['ready', 'invalid', 'cancelled', 'failed'] as const;
+/**
+ * What a page load found stored before it fetched anything, sent once at its first job: the face model fully
+ * ('stored': the visit draws from the browser's storage), partly, or not at all (the visit downloads it).
+ */
+export const MODEL_ARRIVALS = ['stored', 'partial', 'none'] as const;
+/** The face counts a visit reports as it first reaches each one: how much one visit used the model. */
+export const REACH_FACES = [1, 5, 20, 100, 500] as const;
 
 export type Platform = 'ios' | 'android' | 'desktop' | 'unknown';
 export type Action = 'face' | 'photo' | 'morph' | 'names' | 'blend';
@@ -152,6 +159,23 @@ export type StatsEvent =
       platform: Platform;
       feature: (typeof USE_FEATURES)[number];
       outcome: (typeof USE_OUTCOMES)[number];
+    }
+  // New kinds (1 December 2026): whether a visit's model came from storage or the network, the faces each kind of
+  // visit drew, and how far one visit got.
+  // device: 'first' the first time this browser starts a visit in this state, so summing 'first' counts devices
+  // without any identifier (Google Analytics, which counts people, stops on 14 December 2026).
+  | {
+      t: 'arrival';
+      platform: Platform;
+      models: (typeof MODEL_ARRIVALS)[number];
+      device: 'first' | 'again';
+    }
+  | { t: 'arrival_faces'; platform: Platform; models: (typeof MODEL_ARRIVALS)[number]; n: number }
+  | {
+      t: 'visit_reach';
+      platform: Platform;
+      models: (typeof MODEL_ARRIVALS)[number];
+      faces: (typeof REACH_FACES)[number];
     };
 
 /** The parts of a browser global the sink reads. Every one is optional: a worker or a test has fewer. */
@@ -315,6 +339,25 @@ export function toStatsEvent(kind: string, data: Data, platform: Platform): Stat
     const feature = USE_FEATURES.find((f) => f === data['feature']);
     const outcome = USE_OUTCOMES.find((o) => o === data['outcome']);
     return feature && outcome ? { t: 'use', platform, feature, outcome } : null;
+  }
+  if (kind === 'arrival' || kind === 'arrival_faces' || kind === 'visit_reach') {
+    const models = MODEL_ARRIVALS.find((m) => m === data['models']);
+    if (!models) return null;
+    if (kind === 'arrival')
+      return {
+        t: 'arrival',
+        platform,
+        models,
+        device: data['device'] === 'first' ? 'first' : 'again',
+      };
+    if (kind === 'visit_reach') {
+      const faces = REACH_FACES.find((f) => f === data['faces']);
+      return faces ? { t: 'visit_reach', platform, models, faces } : null;
+    }
+    const n = data['n'];
+    return typeof n === 'number' && Number.isSafeInteger(n) && n > 0 && n <= 4096
+      ? { t: 'arrival_faces', platform, models, n }
+      : null;
   }
   if (kind === 'model_mb') {
     const mb = data['mb'];

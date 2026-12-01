@@ -344,7 +344,12 @@ function inspectionCache(planned,cache){
  };
  return {has:asset=>cache.has(asset),heldBytes:asset=>cache.heldBytes?cache.heldBytes(asset):cache.has(asset).then(held=>held?asset.size:0),peek};
 }
+// What this page load found stored before it fetched anything (1 December 2026): the face model fully, partly or
+// not at all. Kept only from an inventory that began and ended before any download or job, so bytes this visit
+// fetched can never make a downloading visit look like one served from storage.
+let arrivalModels=null,fetchBegan=false;
 async function refreshInventory(){
+ const untouched=!fetchBegan;
  try{
   const service=await engine();if(!service.plan)return;
   const planned=await service.plan();if(!planned)return;
@@ -358,6 +363,7 @@ async function refreshInventory(){
   const codecParts=[planned.manifest.codec?.wasm,planned.manifest.codec?.module].filter(a=>a&&Number.isSafeInteger(a.size));
   const codec=codecParts.length===2?await measure(codecParts,cache):null;
   if(route.ready)downloads.modelNotKept=false;
+  if(untouched&&!fetchBegan&&!arrivalModels)arrivalModels=route.ready?'stored':route.present>0?'partial':'none';
   Object.assign(downloads,{known:true,routeReady:route.ready,photoReady:photo.ready,photoAvailable:planned.photoAvailable===true,
    routeBytes:Math.max(0,route.total-route.present),photoBytes:Math.max(0,photo.total-photo.present),
    ...(codec?{codecReady:codec.ready,codecBytes:Math.max(0,codec.total-codec.present)}:{})});
@@ -409,6 +415,7 @@ let codecApproved=false;
 export function consentToDownload(scope){keepModelsOnDevice();if(scope==='codec'){codecApproved=true;return scope;}approve(scope);void pushGrants();return scope;}
 async function pumpDownloads(){
  if(downloading||active)return;
+ fetchBegan=true;
  // Keep the lock through settlement: Cancel may be followed by a new approval while an old await is pending.
  const owner={generation:setupGeneration};downloading=owner;
  const current=()=>owner.generation===setupGeneration;
@@ -462,6 +469,7 @@ export async function execute(request,compute){
  analytics.setJobContext(()=>({requested_route:request.provider||'auto',faces:jobCounts.facesTotal,frames:jobCounts.framesTotal,input_kind:analytics.inputKind(request.inputs),morph_kind:request.action==='morph'?project?.morph?.kind:undefined}));
  jobCounts.facesDone=0;jobCounts.facesTotal=request.action==='face'?1:request.inputs.length;jobCounts.framesDone=0;jobCounts.framesTotal=0;jobCounts.videoFramesDone=0;jobCounts.videoFramesTotal=0;
  analytics.jobStarted({action:request.action,provider:request.provider||'auto',warm:downloads.routeReady,target:request.target||'morph'});
+ fetchBegan=true;if(arrivalModels)analytics.modelArrival?.(arrivalModels);
  let computeService;
  try{
   computeService=await engine();computeService.setComputeAdmission?.(compute);

@@ -57,6 +57,11 @@ export const VOCAB = {
   gateDecision: ['shown', 'accepted', 'declined'],
   useFeature: ['photo_select', 'names'],
   useOutcome: ['ready', 'invalid', 'cancelled', 'failed'],
+  // Once per page load, at its first job: the face model was already fully stored when the page opened (the visit
+  // draws from the browser's storage), partly stored, or not stored at all (the visit downloads it).
+  arrivalModels: ['stored', 'partial', 'none'],
+  // The face counts a visit reports as it first reaches each one: how much one visit used the model.
+  reachFaces: [1, 5, 20, 100, 500],
 };
 // Histogram buckets in seconds, chosen to span a warm WebGPU face (~0.1 s) to a phone CPU morph (minutes).
 export const BUCKETS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300];
@@ -180,6 +185,26 @@ export function increments(beacon, host = 'next') {
         add(
           `fm_web_feature_uses_total{${site},platform="${platform}",feature="${feature}",outcome="${outcome}"}`,
         );
+    } else if (e.t === 'arrival') {
+      // device="first" once per browser and state, so its sum counts devices without any identifier.
+      const models = pick('arrivalModels', e.models),
+        device = e.device === 'first' ? 'first' : 'again';
+      if (models)
+        add(
+          `fm_web_model_arrivals_total{${site},platform="${platform}",models="${models}",device="${device}"}`,
+        );
+    } else if (e.t === 'arrival_faces') {
+      const models = pick('arrivalModels', e.models),
+        n = Number.isSafeInteger(e.n) && e.n > 0 ? Math.min(e.n, 4096) : null;
+      if (models && n !== null)
+        add(`fm_web_arrival_faces_total{${site},platform="${platform}",models="${models}"}`, n);
+    } else if (e.t === 'visit_reach') {
+      const models = pick('arrivalModels', e.models),
+        faces = pick('reachFaces', e.faces);
+      if (models && faces !== null)
+        add(
+          `fm_web_visit_faces_reached_total{${site},platform="${platform}",models="${models}",faces="${faces}"}`,
+        );
     } else if (e.t === 'model_mb') {
       const cache = pick('cache', e.cache),
         mb = num(e.mb, 4096);
@@ -230,6 +255,18 @@ export function exposition(rows) {
       'The model download prompt: shown, accepted or declined, by the bundle it asked for.',
     ],
     fm_web_feature_uses_total: ['counter', 'Photo picks and names-list uses, by outcome.'],
+    fm_web_model_arrivals_total: [
+      'counter',
+      'Page loads that ran a job, by whether the face model was already stored when the page opened, and whether this browser is new to that state.',
+    ],
+    fm_web_arrival_faces_total: [
+      'counter',
+      'Faces drawn, by whether their visit found the face model already stored when the page opened.',
+    ],
+    fm_web_visit_faces_reached_total: [
+      'counter',
+      'Visits that reached each face count, by whether the face model was already stored when the page opened.',
+    ],
   };
   const byName = new Map();
   for (const { key, value } of rows) {

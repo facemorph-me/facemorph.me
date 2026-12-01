@@ -1423,6 +1423,184 @@
           "interval": "1d"
         }
       ]
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Faces drawn per day, by where the visit's model came from (new app)",
+      "description": "Completed faces, split by whether their visit found the face model already stored (drawn from storage) or had to download it (none or partial). From 2 December 2026; a visit counts as stored when the face model was fully in the browser's storage when the page opened.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "FAM3SZFGk"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 116,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 40,
+            "lineWidth": 2,
+            "stacking": {
+              "mode": "normal"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "interval": "1d",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FAM3SZFGk"
+          },
+          "expr": "sum by (models) (increase(fm_web_arrival_faces_total{app=~\"$app\",host=~\"$host\"}[1d]))",
+          "legendFormat": "{{models}}",
+          "interval": "1d"
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Share served from storage (new app)",
+      "description": "Faces: share of completed faces whose visit found the model stored. Visits: share of visits that ran a job with the model stored. Devices, 7 days: browsers seen for the first time with a stored model, against browsers that downloaded it for the first time, over the last 7 days (no identifier: each browser reports each state once). From 2 December 2026; a visit counts as stored when the face model was fully in the browser's storage when the page opened.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "FAM3SZFGk"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 125,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 40,
+            "lineWidth": 2,
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "interval": "1d",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FAM3SZFGk"
+          },
+          "expr": "sum(increase(fm_web_arrival_faces_total{app=~\"$app\",host=~\"$host\",models=\"stored\"}[1d])) / sum(increase(fm_web_arrival_faces_total{app=~\"$app\",host=~\"$host\"}[1d]))",
+          "legendFormat": "faces",
+          "interval": "1d"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FAM3SZFGk"
+          },
+          "expr": "sum(increase(fm_web_model_arrivals_total{app=~\"$app\",host=~\"$host\",models=\"stored\"}[1d])) / sum(increase(fm_web_model_arrivals_total{app=~\"$app\",host=~\"$host\"}[1d]))",
+          "legendFormat": "visits",
+          "interval": "1d"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FAM3SZFGk"
+          },
+          "expr": "sum(increase(fm_web_model_arrivals_total{app=~\"$app\",host=~\"$host\",device=\"first\",models=\"stored\"}[7d])) / sum(increase(fm_web_model_arrivals_total{app=~\"$app\",host=~\"$host\",device=\"first\"}[7d]))",
+          "legendFormat": "devices, 7 days",
+          "interval": "1d"
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Visits reaching each face count, last 7 days (new app)",
+      "description": "How much one visit used the model: visits whose completed faces reached 1, 5, 20, 100 and 500, by whether the model was already stored when the page opened. From 2 December 2026; a visit counts as stored when the face model was fully in the browser's storage when the page opened.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "FAM3SZFGk"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 125,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 40,
+            "lineWidth": 2,
+            "stacking": {
+              "mode": "none"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "interval": "1d",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "FAM3SZFGk"
+          },
+          "expr": "sum by (models, faces) (increase(fm_web_visit_faces_reached_total{app=~\"$app\",host=~\"$host\"}[7d]))",
+          "legendFormat": "{{models}} ≥ {{faces}}",
+          "interval": "1d"
+        }
+      ]
     }
   ]
 }

@@ -21,6 +21,8 @@ import {
   GATE_DECISIONS,
   USE_FEATURES,
   USE_OUTCOMES,
+  MODEL_ARRIVALS,
+  REACH_FACES,
   type StatsEnv,
   type StatsEvent,
 } from './usage-stats.ts';
@@ -380,7 +382,7 @@ test('the switch: Off saves the opt-out, drops the queue and stops sending; On r
 
 test('stops, the download prompt and feature uses map to closed vocabularies the Worker accepts', async () => {
   const { VOCAB } = (await import('../../../../services/stats/worker.mjs')) as {
-    VOCAB: Record<string, readonly string[]>;
+    VOCAB: Record<string, readonly (string | number)[]>;
   };
   assert.deepEqual([...STOP_KINDS], VOCAB['stopKind']);
   assert.deepEqual([...STOP_STAGES], VOCAB['stopStage']);
@@ -457,4 +459,40 @@ test('stops, the download prompt and feature uses map to closed vocabularies the
     outcome: 'ready',
   });
   assert.equal(toStatsEvent('use', { feature: 'camera', outcome: 'ready' }, 'android'), null);
+});
+
+test('a visit says where its model came from, the faces it drew and how far it got, in closed vocabularies', async () => {
+  const { VOCAB } = (await import('../../../../services/stats/worker.mjs')) as {
+    VOCAB: Record<string, readonly (string | number)[]>;
+  };
+  assert.deepEqual([...MODEL_ARRIVALS], VOCAB['arrivalModels']);
+  assert.deepEqual([...REACH_FACES], VOCAB['reachFaces']);
+  assert.deepEqual(toStatsEvent('arrival', { models: 'stored', device: 'first' }, 'ios'), {
+    t: 'arrival',
+    platform: 'ios',
+    models: 'stored',
+    device: 'first',
+  });
+  assert.deepEqual(toStatsEvent('arrival', { models: 'none', device: 'x' }, 'desktop'), {
+    t: 'arrival',
+    platform: 'desktop',
+    models: 'none',
+    device: 'again',
+  });
+  assert.equal(toStatsEvent('arrival', { models: 'evicted' }, 'desktop'), null);
+  assert.deepEqual(toStatsEvent('arrival_faces', { models: 'partial', n: 12 }, 'android'), {
+    t: 'arrival_faces',
+    platform: 'android',
+    models: 'partial',
+    n: 12,
+  });
+  for (const n of [0, -1, 1.5, 5000, '3'])
+    assert.equal(toStatsEvent('arrival_faces', { models: 'none', n }, 'ios'), null);
+  assert.deepEqual(toStatsEvent('visit_reach', { models: 'stored', faces: 100 }, 'desktop'), {
+    t: 'visit_reach',
+    platform: 'desktop',
+    models: 'stored',
+    faces: 100,
+  });
+  assert.equal(toStatsEvent('visit_reach', { models: 'stored', faces: 99 }, 'desktop'), null);
 });
