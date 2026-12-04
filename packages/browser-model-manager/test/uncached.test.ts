@@ -341,3 +341,130 @@ test('a failed persistent write never replenishes the grant for an uncached retr
   );
   assert.equal(requests, 1);
 });
+
+// 4 December 2026: a work laptop's model download "stopped" on every try and nothing recorded why. Each failed or
+// recovered attempt is now reported with closed words and numbers: which try, site or mirror, HTTP status, how far
+// it got, and why it ended.
+test('each failed and recovered chunk attempt is reported with how far it got and why it ended', async () => {
+  const events: CacheEvent[] = [];
+  const half = payload.subarray(0, 600);
+  let calls = 0;
+  const bytes = await acquireUncachedBytes(
+    asset,
+    { grant: approval(asset, asset.size * 4), owner },
+    {
+      slots: null,
+      stallMs: 20,
+      retryDelaysMs: [0, 0, 0],
+      alternateOrigins: ['https://mirror.example'],
+      report: (event) => events.push(event),
+      fetcher: async (url, options) => {
+        calls++;
+        if (calls === 1) return new Response('busy', { status: 503 });
+        if (calls === 2) {
+          assert.equal(new URL(url).origin, 'https://mirror.example');
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(half);
+                options.signal!.addEventListener(
+                  'abort',
+                  () => controller.error(options.signal!.reason),
+                  { once: true },
+                );
+              },
+            }),
+          );
+        }
+        return new Response(payload);
+      },
+    },
+  );
+  assert.deepEqual(bytes, payload);
+  const attempts = events.filter((e) => String(e.status).startsWith('attempt-'));
+  assert.deepEqual(
+    attempts.map(({ status, attempt, mirror, failure, retrying, received, size, httpStatus }) => ({
+      status,
+      attempt,
+      mirror,
+      failure,
+      retrying,
+      received,
+      size,
+      httpStatus,
+    })),
+    [
+      {
+        status: 'attempt-failed',
+        attempt: 1,
+        mirror: false,
+        failure: 'http',
+        retrying: true,
+        received: 0,
+        size: asset.size,
+        httpStatus: 503,
+      },
+      {
+        status: 'attempt-failed',
+        attempt: 2,
+        mirror: true,
+        failure: 'stalled',
+        retrying: true,
+        received: half.length,
+        size: asset.size,
+        httpStatus: undefined,
+      },
+      {
+        status: 'attempt-recovered',
+        attempt: 3,
+        mirror: false,
+        failure: 'recovered',
+        retrying: false,
+        received: asset.size,
+        size: asset.size,
+        httpStatus: undefined,
+      },
+    ],
+  );
+  for (const event of attempts) {
+    assert.equal(event.sha256, asset.sha256);
+    assert.ok(Number.isInteger(event['ms']) && (event['ms'] as number) >= 0);
+    assert.ok(!JSON.stringify(event).includes('example'), 'no URL reaches an observer');
+  }
+  assert.ok(Number.isInteger(attempts[1]!['headersMs']), 'the stalled try did get an answer');
+});
+
+test('a large unchunked asset reports its single request, with how much arrived, when the connection drops', async () => {
+  const events: CacheEvent[] = [];
+  const large = Uint8Array.from({ length: 4096 }, (_, i) => (i * 7) % 253);
+  const plain = descriptor(large, 'plain');
+  const cache = createModelCache({
+    shards: null,
+    report: (event) => events.push(event),
+    fetcher: async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(large.subarray(0, 1500));
+            setTimeout(() => controller.error(new TypeError('network error')), 5);
+          },
+        }),
+      ),
+    store: {
+      get: async () => undefined,
+      remove: async () => {},
+      put: async (_hash, response) => {
+        await response.arrayBuffer();
+      },
+    },
+  });
+  await assert.rejects(cache.acquire(plain, { grant: approval(plain), owner }));
+  const failed = events.filter((e) => e.status === 'attempt-failed');
+  assert.equal(failed.length, 1);
+  assert.equal(failed[0]!['attempt'], 1);
+  assert.equal(failed[0]!['failure'], 'network');
+  assert.equal(failed[0]!['retrying'], false);
+  assert.equal(failed[0]!['received'], 1500);
+  assert.equal(failed[0]!['size'], large.length);
+  assert.ok(Number.isInteger(failed[0]!['headersMs']));
+});

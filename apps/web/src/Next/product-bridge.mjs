@@ -93,13 +93,15 @@ let liveFrames=[],liveFrameKey=null;
 function clearLiveFrames(){for(const url of liveFrames)if(url)URL.revokeObjectURL(url);liveFrames=[];liveFrameKey=null;}
 function progress(event){
  let stage=event.stage||'working';
+ // A file attempt of a download the visitor asked for belongs to that download's own debug run, not to a job's.
+ if(event.download){downloadRun?.attempt(event);return;}
  if(stage==='route-attempt')analytics.operationStarted?.('qualification',{route:event.provider});
  if(stage==='encoding'&&jobCounts.framesDone===jobCounts.framesTotal&&jobCounts.framesTotal>1){jobCounts.videoFramesDone=Number(event.loaded)||0;stage='export';event={...event,stage,text:`Encoding ${jobCounts.videoFramesDone} / ${jobCounts.framesTotal} images`,total:jobCounts.framesTotal};}
  if(Number.isFinite(event.elapsedMs)&&/-complete$/.test(stage))analytics.stageDuration?.(stage,event.elapsedMs);
  if(stage==='fallback-cpu')analytics.operationResult?.('fallback','ready',undefined,{reason:'rejected'});
  if(stage==='original-cache-hit')analytics.operationResult?.('original-cache','hit');
  if(stage==='cache-unavailable')analytics.operationResult?.('original-cache','failed',undefined,{reason:'unavailable'});
- if(stage==='models-download'){Object.assign(downloads,{phase:'downloading',scope:event.scope,loaded:Number(event.loaded)||0,total:Number(event.total)||downloads.total});announceDownloads();return;}
+ if(stage==='models-download'){downloadRun?.progress(Number(event.loaded),Number(event.total));Object.assign(downloads,{phase:'downloading',scope:event.scope,loaded:Number(event.loaded)||0,total:Number(event.total)||downloads.total});announceDownloads();return;}
  // A model file the browser refused to save (fm-9kr8): the result still works, and the page says it was not kept.
  if((stage==='cache-trouble'&&['quota-exceeded','save-failed'].includes(event.cacheStatus))||stage==='cache-unavailable-detail'){if(!downloads.modelNotKept){downloads.modelNotKept=true;announceDownloads();}}
  lastStage=stage;
@@ -311,6 +313,33 @@ function warmUp(){
  askForPersistentStorage();
  void refreshInventory();
 }
+/** The open debug run of the model download in progress, if any (diagnostics.download). */
+let downloadRun=null;
+/** Storage facts for a download's debug run, in rounded megabytes: a full disk and a refused persist look different. */
+async function storageNow(){
+ try{
+  const estimate=await navigator.storage?.estimate?.(),persisted=await navigator.storage?.persisted?.();
+  if(!estimate)return null;
+  return {persisted:persisted===true,usageMb:Math.round((estimate.usage||0)/1048576),quotaMb:Math.round((estimate.quota||0)/1048576)};
+ }catch{return null;}
+}
+/**
+ * The debug bundle a visitor saves and sends by hand when neither the collector nor their mail client works ("Email
+ * us", second click): this tab's allowlisted debug records, whether the collector could be reached, and the model
+ * download's current state. No photos, words, seeds, faces or file names.
+ */
+export function exportDebugLog(){
+ const {phase,scope,loaded,total,routeReady,photoReady,routeBytes,photoBytes}=downloads;
+ return {...diagnostics.exportLog(),runtime:runtimeIdentity||null,downloads:{phase,scope,loaded,total,routeReady,photoReady,routeBytes,photoBytes}};
+}
+/** Saves the debug bundle as a file through the app's one Save gesture, and copies the same text. Returns the file name. */
+export function saveDebugLog(){
+ const text=JSON.stringify(exportDebugLog(),null,1);
+ const name=`facemorph-debug-${new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')}.json`;
+ void saveFile(new Blob([text],{type:'application/json'}),name).catch(()=>{});
+ void globalThis.navigator?.clipboard?.writeText(text).catch(()=>{});
+ return name;
+}
 const downloads={known:false,phase:'idle',scope:'',loaded:0,total:0,routeReady:false,photoReady:false,photoAvailable:false,routeBytes:0,photoBytes:0,photoApprovalRequired:false};
 const wanted=new Set(),downloadListeners=new Set();
 let downloading=null,setupGeneration=0;
@@ -428,6 +457,10 @@ async function pumpDownloads(){
   if(!wanted.has(scope))continue;
   if(scope==='route'?downloads.routeReady:downloads.photoReady){wanted.delete(scope);continue;}
   Object.assign(downloads,{phase:'downloading',scope,loaded:0,total:scope==='route'?downloads.routeBytes:downloads.photoBytes});announceDownloads();
+  // The download's own debug run (4 December 2026): every way out of this loop closes it with where it stopped.
+  const dl=downloadRun=diagnostics.download(scope);
+  void storageNow().then(facts=>{if(facts)dl.storage(facts);});
+  const close=(status,extra={})=>{dl.finish(status,{loaded:downloads.loaded,total:downloads.total,assets:result.assets,acquired:result.acquired,...extra});if(downloadRun===dl)downloadRun=null;};
   let result={started:false};const began=performance.now(),planned=downloads.total;
   let failure;
   try{
@@ -437,26 +470,32 @@ async function pumpDownloads(){
     if(current()&&wanted.has(scope))result=await service.prefetch(scope,{explicit:true});
    }
   }catch(error){failure=error;}
-  if(!current()||!wanted.has(scope))return;
+  if(!current()||!wanted.has(scope)){close('cancelled',{step:'cancelled'});return;}
   if(failure?.name==='GrantRefused'){
+   close('cancelled',{step:'approval'});
    await refreshInventory();if(!current())return;
    Object.assign(downloads,{phase:'waiting',scope:'photo',photoApprovalRequired:true});announceDownloads();return;
   }
   analytics.modelsDownloaded({scope,outcome:result.started&&result.acquired===result.assets?'completed':active?'interrupted':'failed',sizeMb:planned/1048576,durationMs:performance.now()-began});
-  if(active){downloads.phase='waiting';announceDownloads();return;}
+  if(active){close('interrupted',{step:'job'});downloads.phase='waiting';announceDownloads();return;}
   // The browser would not store the models (a private window's small quota, or full storage): retrying cannot help, and
   // faces and photos still work by downloading what each one needs (fm-jzuq). Said once, never as a failed download.
-  if(result.uncached){await refreshInventory();if(!current())return;Object.assign(downloads,{phase:'not-kept',modelNotKept:true});wanted.clear();announceDownloads();return;}
-  if(!result.started||result.acquired!==result.assets){downloads.phase='failed';wanted.clear();announceDownloads();await refreshInventory();return;}
+  if(result.uncached){close('completed',{step:'not-kept'});await refreshInventory();if(!current())return;Object.assign(downloads,{phase:'not-kept',modelNotKept:true});wanted.clear();announceDownloads();return;}
+  if(!result.started||result.acquired!==result.assets){
+   close('failed',{step:failure?'setup':result.started?'incomplete':result.reason||'busy',error:failure||result.error});
+   downloads.phase='failed';wanted.clear();announceDownloads();await refreshInventory();return;}
   await refreshInventory();
-  if(!current())return;
-  if(!(scope==='route'?downloads.routeReady:downloads.photoReady)){downloads.phase='failed';wanted.clear();announceDownloads();return;}
+  if(!current()){close('cancelled',{step:'cancelled'});return;}
+  if(!(scope==='route'?downloads.routeReady:downloads.photoReady)){close('failed',{step:'verify'});downloads.phase='failed';wanted.clear();announceDownloads();return;}
+  close('completed');
   wanted.delete(scope);
  }
  await refreshInventory();
  if(!current())return;
  downloads.phase=downloads.routeReady?'done':'idle';announceDownloads();
  }finally{
+  // An unexpected throw above (an inventory read, say) still closes the download's record rather than leaving it open.
+  if(downloading===owner&&downloadRun){downloadRun.finish('failed',{step:'error'});downloadRun=null;}
   if(downloading===owner){downloading=null;if(!current()&&wanted.size)void pumpDownloads();}
  }
 }

@@ -1238,3 +1238,366 @@ test(
     }
   },
 );
+
+// ---- 6. a model download that stops (4 December 2026) --------------------------------------------------------
+// A work laptop's model download "stopped" on every try and left no record, and its mail client was blocked too.
+// A local HTTPS server stands in for both the site and the model mirror (models.facemorph.me) and injects the two
+// faults that matter: a file the network refuses (403), and a file that sends part of itself and then goes silent.
+// The download's own debug run must say, file by file, which try failed, from where, how far it got and why, and how
+// the download ended; "Email us" clicked a second time must save the same records as a file to send by hand.
+//   FACEMORPH_REQUIRE_RUNTIME=1 node --test --test-name-pattern 'download that stops' test/e2e/debug-reporting.e2e.ts
+
+/** The site and the mirror in one local server: `refuse` answers 403, `stall` sends 64 KiB then goes quiet. */
+async function stallServer() {
+  const { createServer, request: upstream } = await import('node:https');
+  const { mkdtempSync, readFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(join(tmpdir(), 'facemorph-download-fault-'));
+  execFileSync(
+    'openssl',
+    [
+      'req',
+      '-x509',
+      '-newkey',
+      'rsa:2048',
+      '-nodes',
+      '-days',
+      '1',
+      '-subj',
+      '/CN=next.facemorph.me',
+      '-keyout',
+      join(dir, 'key'),
+      '-out',
+      join(dir, 'cert'),
+    ],
+    { stdio: 'ignore' },
+  );
+  const faults = { refuse: new Set<string>(), stall: new Set<string>() };
+  const log: { host: string; path: string; status: number }[] = [];
+  const held = new Set<import('node:http').ServerResponse>();
+  const server = createServer(
+    {
+      key: readFileSync(join(dir, 'key')),
+      cert: readFileSync(join(dir, 'cert')),
+    },
+    (req, res) => {
+      const host = String(req.headers.host ?? '').split(':')[0] ?? '';
+      const path = new URL(req.url!, ORIGIN).pathname;
+      const cors = {
+        'access-control-allow-origin': '*',
+        'cache-control': 'no-store',
+      };
+      if (faults.refuse.has(path)) {
+        log.push({ host, path, status: 403 });
+        res.writeHead(403, { 'content-type': 'text/html', ...cors });
+        res.end('<html>Blocked by policy</html>');
+        return;
+      }
+      // Only the site's own copy stalls, once: the retry that follows goes to the mirror, which answers in full.
+      const stall = faults.stall.has(path) && host === ORIGIN_HOST;
+      if (stall) faults.stall.delete(path);
+      const forward = upstream(
+        {
+          hostname: '127.0.0.1',
+          port: PORT,
+          path: req.url,
+          method: req.method,
+          headers: { ...req.headers, host: ORIGIN_HOST },
+          rejectUnauthorized: false,
+        },
+        (source) => {
+          log.push({ host, path, status: source.statusCode! });
+          res.writeHead(source.statusCode!, { ...source.headers, ...cors });
+          if (!stall) return void source.pipe(res);
+          let sent = 0;
+          source.on('data', (chunk: Buffer) => {
+            if (sent >= 65536) return;
+            res.write(chunk.subarray(0, 65536 - sent));
+            sent += chunk.length;
+            if (sent >= 65536) {
+              source.destroy();
+              held.add(res);
+            } // the connection stays open, silent
+          });
+        },
+      );
+      req.pipe(forward);
+    },
+  );
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const port = (server.address() as { port: number }).port;
+  return {
+    port,
+    faults,
+    log,
+    stop: async () => {
+      for (const res of held) res.destroy();
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+interface Row {
+  event: string;
+  run?: string;
+  stage?: string;
+  action?: string;
+  downloadScope?: string;
+  downloadStep?: string;
+  errorKind?: string;
+  asset?: string;
+  attempt?: number;
+  mirror?: boolean;
+  failure?: string;
+  retrying?: boolean;
+  receivedKb?: number;
+  assetKb?: number;
+  httpStatus?: number;
+  headersMs?: number;
+}
+
+test(
+  'a model download that stops is recorded file by file, and Email us saves the record when mail cannot open',
+  { timeout: 1_200_000 },
+  async (t) => {
+    if (!runtimeOrSkip(t)) return;
+    const artifact = readIdentity(built);
+    assert.deepEqual(artifact.findings, []);
+    // One photo-encoder part: the explicit download that "stopped" on the laptop is the one the model toast drives.
+    const { readFileSync, readdirSync } = await import('node:fs');
+    const streamDir = join(
+      runtime,
+      'encoder-stream',
+      readdirSync(join(runtime, 'encoder-stream'))[0]!,
+    );
+    const stream = JSON.parse(readFileSync(join(streamDir, 'manifest.json'), 'utf8')) as {
+      steps: { file: string; url: string; sha256: string; size: number }[];
+    };
+    const part = stream.steps.find((step) => step.file === 'part-005.onnx')!;
+    assert.ok(part, 'the encoder stream has a part-005');
+    const path = new URL(part.url).pathname;
+    const chunk = part;
+    const wait = Number(process.env['DOWNLOAD_STOPS_WAIT_MS'] ?? 600_000);
+    const site = await startControl({
+      runtime,
+      artifact: resolve(built, 'deploy-next'),
+      source: artifact.identity.deploySource.buildId,
+    });
+    let server: Awaited<ReturnType<typeof stallServer>> | undefined;
+    let browser: Browser | undefined;
+    try {
+      server = await stallServer();
+      browser = await chromium.launch({
+        args: [
+          `--host-resolver-rules=MAP ${ORIGIN_HOST}:443 127.0.0.1:${server.port}, MAP models.facemorph.me:443 127.0.0.1:${server.port}`,
+          '--ignore-certificate-errors',
+          '--disable-features=WebGPU',
+        ],
+      });
+      for (const c of [CELLS[0]!, CELLS[3]!]) {
+        const { context, log } = await cell(browser, c);
+        // Debug reporting already on, as a returning tester has it.
+        await context.addInitScript((key: string) => {
+          try {
+            localStorage.setItem(
+              key,
+              JSON.stringify({
+                choice: 'on',
+                basis: 'checkbox',
+                at: '2026-12-04',
+                policy: 'trial-2026-10',
+              }),
+            );
+          } catch {}
+        }, CONSENT);
+        const page = await context.newPage();
+        const errors: string[] = [];
+        page.on('pageerror', (e) => errors.push(e.message));
+        const rows = () =>
+          log.uploads.flatMap((u) =>
+            u.body.events.map((e) => ({ ...e, run: e.run ?? u.body.run }) as Row),
+          );
+        const toast = page.locator('.next-model-toast');
+        // A wait that times out leaves what the page and the servers saw, so the failure explains itself.
+        const reach = async (text: string, what: string) => {
+          try {
+            await toast.getByText(text).waitFor({ timeout: wait });
+          } catch (error) {
+            const state = await model(page).catch(() => null);
+            await page.screenshot({
+              path: join(results, `download-stops-${what}-${label(c)}.png`),
+            });
+            writeFileSync(
+              join(results, `download-stops-${what}-${label(c)}.json`),
+              JSON.stringify(
+                {
+                  downloads: state?.['Downloads'],
+                  status: state?.['Status'],
+                  rows: rows(),
+                  server: server!.log.slice(-60),
+                },
+                null,
+                1,
+              ),
+            );
+            throw error;
+          }
+        };
+        // 1. The network refuses one photo-encoder file: a face is made, the encoder download that follows stops, and
+        // its record says which file and why.
+        server.faults.refuse.add(path);
+        log.step = 'refused';
+        await page.goto(ORIGIN);
+        await settle(page, c.touch);
+        await operate(page, tile(page, 0).locator('.next-input-row .next-face-generate'), c.touch);
+        await page.locator('.next-download-accept').waitFor();
+        await operate(page, page.getByRole('radio', { name: 'Generate and encode' }), c.touch);
+        await operate(page, page.locator('.next-download-accept'), c.touch);
+        // The face comes first; the encoder's own size is then confirmed in its own decision ("Download the photo
+        // encoder?"), and that approval starts the explicit download.
+        await page.getByText('Download the photo encoder?').waitFor({ timeout: wait });
+        await operate(page, page.locator('.next-download-accept'), c.touch);
+        await reach('The download stopped.', 'refused');
+        const refusedRun = await (async () => {
+          for (let i = 0; i < 40; i++) {
+            const end = rows().find(
+              (r) =>
+                r.action === undefined &&
+                r.event === 'failed' &&
+                rows().some((s) => s.run === r.run && s.action === 'download'),
+            );
+            if (end) return end.run!;
+            await page.waitForTimeout(250);
+          }
+          throw Error(
+            `no failed download run reached the collector: ${JSON.stringify(rows().slice(-8))}`,
+          );
+        })();
+        const refused = rows().filter((r) => r.run === refusedRun);
+        assert.deepEqual(refused[0], {
+          ...refused[0],
+          event: 'start',
+          action: 'download',
+          downloadScope: 'photo',
+        });
+        const refusedAttempt = refused.find(
+          (r) => r.stage === 'download-attempt' && r.asset === chunk.sha256,
+        );
+        assert.ok(refusedAttempt, `the refused file is named: ${JSON.stringify(refused)}`);
+        assert.equal(refusedAttempt.failure, 'http');
+        assert.equal(refusedAttempt.httpStatus, 403);
+        assert.equal(refusedAttempt.mirror, false);
+        assert.equal(refusedAttempt.retrying, false, 'a 403 is not retried');
+        assert.equal(refusedAttempt.receivedKb, 0);
+        assert.equal(refusedAttempt.assetKb, Math.round(chunk.size / 1024));
+        const refusedEnd = refused.at(-1)!;
+        assert.equal(refusedEnd.event, 'failed');
+        assert.ok(
+          ['incomplete', 'error'].includes(refusedEnd.downloadStep ?? ''),
+          JSON.stringify(refusedEnd),
+        );
+        // 2. The same file now stalls part-way on the site and the retry goes to the mirror: Try again finishes, and the
+        // record shows the stall (how much arrived, that it was retried) and the mirror's recovery.
+        server.faults.refuse.delete(path);
+        server.faults.stall.add(path);
+        log.step = 'stalled';
+        await operate(page, toast.getByRole('button', { name: 'Try again', exact: true }), c.touch);
+        await reach('Ready.', 'stalled');
+        // The download Try again started: its start is uploaded after that press, under this step.
+        const recoveredRun = log.uploads
+          .filter((u) => u.step === 'stalled')
+          .flatMap((u) => u.body.events.map((e) => ({ ...e, run: e.run ?? u.body.run }) as Row))
+          .find((r) => r.action === 'download' && r.downloadScope === 'photo')?.run;
+        assert.ok(recoveredRun, 'the retry is its own download run');
+        let recovered: Row[] = [];
+        for (let i = 0; i < 40 && !recovered.some((r) => r.event === 'completed'); i++) {
+          await page.waitForTimeout(250);
+          recovered = rows().filter((r) => r.run === recoveredRun);
+        }
+        const stalled = recovered.find(
+          (r) => r.stage === 'download-attempt' && r.failure === 'stalled',
+        );
+        assert.ok(stalled, `the stall is recorded: ${JSON.stringify(recovered)}`);
+        assert.equal(stalled.asset, chunk.sha256);
+        assert.equal(stalled.mirror, false);
+        assert.equal(stalled.retrying, true);
+        assert.ok((stalled.receivedKb ?? 0) >= 64, `how far it got: ${stalled.receivedKb} KB`);
+        assert.ok(Number.isInteger(stalled.headersMs), 'the server did answer before going quiet');
+        const mirrored = recovered.find(
+          (r) => r.stage === 'download-attempt' && r.failure === 'recovered',
+        );
+        assert.ok(mirrored, 'the recovery is recorded');
+        assert.equal(mirrored.mirror, true);
+        assert.equal(mirrored.attempt, 2);
+        assert.equal(recovered.at(-1)!.event, 'completed');
+        assert.ok(
+          server.log.some(
+            (r) => r.host === 'models.facemorph.me' && r.path === path && r.status === 200,
+          ),
+        );
+        // 3. "Email us": the first click is the mail link; the second saves this tab's records as a file.
+        log.step = 'email';
+        const email = page.locator('.next-debug').getByRole('link', { name: 'Email us' });
+        assert.match(
+          (await press(page, email, { touch: c.touch, follow: false })).href ?? '',
+          /^mailto:checkfaceml@gmail\.com\?subject=/,
+        );
+        await page.locator('.next-debug').getByText('Mail did not open?').waitFor();
+        const download = page.waitForEvent('download');
+        await press(page, email, { touch: c.touch, follow: false });
+        const file = await download;
+        assert.match(
+          file.suggestedFilename(),
+          /^facemorph-debug-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}\.json$/,
+        );
+        const saved = JSON.parse(
+          (await import('node:fs')).readFileSync((await file.path())!, 'utf8'),
+        ) as {
+          format: string;
+          reporting: string;
+          transport: { ok: number; failed: number };
+          records: Row[];
+          downloads: { phase: string };
+        };
+        assert.equal(saved.format, 'facemorph-debug-bundle-v1');
+        assert.equal(saved.reporting, 'checkbox');
+        assert.ok(saved.transport.ok > 0, 'whether the collector could be reached is in the file');
+        assert.equal(saved.downloads.phase, 'done');
+        for (const run of [refusedRun, recoveredRun])
+          assert.ok(
+            saved.records.some((r) => r.run === run && r.stage === 'download-attempt'),
+            `the file has run ${run}`,
+          );
+        const words = JSON.stringify(saved);
+        assert.ok(!words.includes('/runtime/'), 'no URL is in the file');
+        await page.locator('.next-debug-saved').getByText(file.suggestedFilename()).waitFor();
+        await page
+          .locator('.next-debug')
+          .screenshot({ path: join(results, `email-saved-${label(c)}.png`) });
+        writeFileSync(
+          join(results, `download-stops-${label(c)}.json`),
+          JSON.stringify(
+            {
+              refused,
+              recovered,
+              server: server.log.filter((r) => r.path === path),
+            },
+            null,
+            1,
+          ),
+        );
+        t.diagnostic(
+          `${label(c)}: refused ${JSON.stringify(refusedAttempt)}; stalled ${JSON.stringify(stalled)}; recovered ${JSON.stringify(mirrored)}; bundle ${saved.records.length} records`,
+        );
+        assert.deepEqual(errors, []);
+        await context.close();
+      }
+    } finally {
+      await browser?.close();
+      await server?.stop();
+      await site.stop();
+    }
+  },
+);

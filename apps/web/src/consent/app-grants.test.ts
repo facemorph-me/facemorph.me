@@ -805,6 +805,30 @@ test('actual photo preparation propagates descriptor refusals instead of pretend
   await assert.rejects(run(), (error: unknown) => error === refused);
 });
 
+/** The download's debug run as the setup pump drives it: each run's scope and how it closed (4 December 2026). */
+function downloadRecords() {
+  const runs: { scope: string; closed?: string; step?: string }[] = [];
+  return {
+    runs,
+    diagnostics: {
+      download(scope: string) {
+        const run: { scope: string; closed?: string; step?: string } = { scope };
+        runs.push(run);
+        return {
+          storage() {},
+          progress() {},
+          attempt() {},
+          finish(status: string, extra: { step?: string } = {}) {
+            if (run.closed !== undefined) return;
+            run.closed = status;
+            if (extra.step !== undefined) run.step = extra.step;
+          },
+        };
+      },
+    },
+  };
+}
+
 test('actual setup pump asks for a revised decision before photo transfer, retains its owner and resumes only after approval', async () => {
   const source = readFileSync(new URL('../Next/product-bridge.mjs', import.meta.url), 'utf8');
   const entry = source.slice(
@@ -823,9 +847,13 @@ test('actual setup pump asks for a revised decision before photo transfer, retai
     transfers: string[] = [],
     decisions: unknown[] = [];
   let renewed = false;
+  const records = downloadRecords();
   const context = vm.createContext({
     wanted,
     downloads,
+    diagnostics: records.diagnostics,
+    storageNow: async () => null,
+    downloadRun: null,
     setupGeneration: 0,
     downloading: null,
     active: null,
@@ -864,6 +892,13 @@ test('actual setup pump asks for a revised decision before photo transfer, retai
   assert.equal(wanted.size, 0);
   assert.equal(downloads.phase, 'done');
   assert.ok(decisions.some((value) => (value as typeof downloads).photoApprovalRequired));
+  // Every download the pump started closed its debug record with where it stopped.
+  assert.deepEqual(records.runs, [
+    { scope: 'route', closed: 'completed' },
+    { scope: 'photo', closed: 'cancelled', step: 'approval' },
+    { scope: 'photo', closed: 'cancelled', step: 'approval' },
+    { scope: 'photo', closed: 'completed' },
+  ]);
 });
 
 for (const pause of ['grant', 'engine', 'prefetch'] as const)
@@ -904,9 +939,13 @@ for (const pause of ['grant', 'engine', 'prefetch'] as const)
         return { started: true, assets: 1, acquired: 1 };
       },
     };
+    const records = downloadRecords();
     const context = vm.createContext({
       wanted,
       downloads,
+      diagnostics: records.diagnostics,
+      storageNow: async () => null,
+      downloadRun: null,
       setupGeneration: 0,
       downloading: null,
       active: null,
@@ -940,4 +979,10 @@ for (const pause of ['grant', 'engine', 'prefetch'] as const)
     assert.equal(pushes, 3, 'the replacement intent posts its own route and photo grants');
     assert.equal(downloads.phase, 'done');
     assert.equal(wanted.size, 0);
+    // The cancelled intent's record closes as cancelled; nothing is left open.
+    assert.ok(
+      records.runs.every((run) => run.closed),
+      JSON.stringify(records.runs),
+    );
+    assert.deepEqual(records.runs.at(-1), { scope: 'photo', closed: 'completed' });
   });

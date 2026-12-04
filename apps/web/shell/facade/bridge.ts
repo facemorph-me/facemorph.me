@@ -393,6 +393,8 @@ export const consentToDownload = (scope: string): string =>
 
 export const setDebug = (enabled: boolean, basis: string): void => bridge.setDebug(enabled, basis);
 export const sendReportOnce = (): boolean => readBoolean(bridge.sendReportOnce(), 'sendReportOnce');
+/** Saves this tab's debug records as a file (and copies them) to send by hand ("Email us", second click); the file name. */
+export const saveDebugLog = (): string => readString(bridge.saveDebugLog(), 'saveDebugLog');
 export const consentAnswered = (): boolean =>
   readBoolean(bridge.consentAnswered(), 'consentAnswered');
 export const stagedReportCount = (): number =>

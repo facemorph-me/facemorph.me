@@ -12,10 +12,10 @@ import { isAcquisitionFailure } from '../../src/controller/reducers/jobs.ts';
 import type { Dispatch } from './Dialogs.tsx';
 import { downloadKept, downloadMegabytes as megabytes } from '../../src/controller/derived.ts';
 import { Explain } from './Explain.tsx';
-import { issueUrl } from '../links.ts';
+import { CONTACT_EMAIL, issueUrl } from '../links.ts';
 import { refusalForText } from '../../src/admission/route-admission.ts';
 import { setUsageStats, switchState } from '../facade/usage-stats.ts';
-import type { ReportStatus } from '../facade/bridge.ts';
+import { saveDebugLog, type ReportStatus } from '../facade/bridge.ts';
 
 interface Props {
   readonly state: State;
@@ -201,10 +201,50 @@ export function DebugArea({ state, dispatch, report, reference }: Props) {
         </p>
       </details>
       <UsageStatsSwitch />
-      <p>
-        <a href="mailto:checkfaceml@gmail.com">Email us</a>
-      </p>
+      <EmailUs reference={reference} />
     </section>
+  );
+}
+
+/**
+ * "Email us" (4 December 2026): the first click opens the mail app as before. A work laptop answered "mail is
+ * blocked", and its network also stopped the debug reports, so every later click saves this tab's debug records as
+ * a file (and copies them) to attach from any device or webmail. A plain counter: no detection of whether mail opened.
+ */
+export function EmailUs({ reference }: { reference: string }) {
+  const [clicks, setClicks] = useState(0);
+  const [saved, setSaved] = useState('');
+  const subject = encodeURIComponent('FaceMorph problem');
+  const body = reference
+    ? `?subject=${subject}&body=${encodeURIComponent(`Report reference: ${reference}`)}`
+    : `?subject=${subject}`;
+  return (
+    <>
+      <p>
+        <a
+          href={`mailto:${CONTACT_EMAIL}${body}`}
+          onClick={(event) => {
+            setClicks((n) => n + 1);
+            if (clicks < 1) return;
+            event.preventDefault();
+            setSaved(saveDebugLog());
+          }}
+        >
+          Email us
+        </a>
+      </p>
+      {clicks === 1 && !saved && (
+        <p className="next-debug-saved">
+          Mail did not open? Click Email us again to save a debug file to send another way.
+        </p>
+      )}
+      {saved && (
+        <p role="status" className="next-debug-saved">
+          Saved <code>{saved}</code>, and copied the same text. Attach the file to an email to{' '}
+          <code>{CONTACT_EMAIL}</code> from any device or webmail, or paste it into the message.
+        </p>
+      )}
+    </>
   );
 }
 

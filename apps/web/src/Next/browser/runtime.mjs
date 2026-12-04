@@ -495,8 +495,8 @@ export function createBrowserRuntime({manifest: suppliedManifest=/** @type {unkn
    // Probe before choosing what to download: this is exactly where guessing wrong costs 212 MB.
    if(capabilities().webgpu)await probeGpu();
    const target=preferredRoute==='auto'?chooseRoute():preferredRoute;
-   if(failedRoutes.has(target))return {started:false};
-   if(warmingPhoto&&!manifest.encoderStream&&!manifest.landmarks)return {started:false};
+   if(failedRoutes.has(target))return {started:false,reason:'route-failed'};
+   if(warmingPhoto&&!manifest.encoderStream&&!manifest.landmarks)return {started:false,reason:'no-photo'};
    // The preamble above awaits a manifest and an adapter probe, and a real operation can start
    // during either. `stopPrefetch` only terminates a worker that already exists, so without this
    // re-check the warm-up would create its worker *after* being cancelled and run unsupervised.
@@ -509,7 +509,10 @@ export function createBrowserRuntime({manifest: suppliedManifest=/** @type {unkn
      // The route warm-up stays off the bar: nothing was asked for. The photo warm-up reports,
      // because it was, and it is a gigabyte.
      if(data.type==='progress'){
-      if(explicit){if(data.stage==='asset-acquisition')emit({stage:'models-download',scope,loaded:data.loaded,total:data.total,fetched:data.fetched,fetchedTotal:data.fetchedTotal});return;}
+      if(explicit){if(data.stage==='asset-acquisition')emit({stage:'models-download',scope,loaded:data.loaded,total:data.total,fetched:data.fetched,fetchedTotal:data.fetchedTotal});
+       // Each failed or recovered file attempt belongs to the download's own debug record, not to any job's.
+       else if(data.stage==='download-attempt')emit({...data,stage:'download-attempt',download:true});
+       return;}
       if(warmingPhoto)emit({...data,stage:data.stage==='asset-acquisition'?'photo-acquisition':data.stage});
       return;}
      if(data.type==='error')reject(Object.assign(Error(data.error.message),{name:data.error.name}));
@@ -523,7 +526,7 @@ export function createBrowserRuntime({manifest: suppliedManifest=/** @type {unkn
    const done=warmingPhoto?'photo-tools-ready':'models-prefetched';
    emit({stage:done,provider:target,...result});
    return {started:true,...result};
-  }catch(error){if(error?.name==='GrantRefused')throw error;return {started:false};}
+  }catch(error){if(error?.name==='GrantRefused')throw error;return {started:false,reason:'error',error};}
   finally{if(prefetchWorker===own)stopPrefetch();}
  }
  function photoAvailable(){

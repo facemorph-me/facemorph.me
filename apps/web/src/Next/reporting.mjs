@@ -1,6 +1,6 @@
 import {collectorEndpoint} from '../../../../hosting/next-cloudflare/environment.mjs';
 // An allowlist, not arbitrary error/string serialization. No pre-consent backlog.
-const allowedStages=new Set(['asset-acquisition','runtime-loading','model-loading','model-loaded','mapping-loading','mapping','canary','synthesis','synthesis-complete','alignment','alignment-complete','encoder-loading','encoder-loaded','encoder-correctness-check','encoder-correctness-complete','encoding','encoding-complete','mapping-complete','original-cache-hit','original-cached','original-cache-invalid','cache-unavailable','fallback-cpu','codec-loading','face','morph','export','route-admitted','photo-select','photo-preview','photo-crop','photo-align','photo-encode','storage','cache-trouble']);
+const allowedStages=new Set(['asset-acquisition','runtime-loading','model-loading','model-loaded','mapping-loading','mapping','canary','synthesis','synthesis-complete','alignment','alignment-complete','encoder-loading','encoder-loaded','encoder-correctness-check','encoder-correctness-complete','encoding','encoding-complete','mapping-complete','original-cache-hit','original-cached','original-cache-invalid','cache-unavailable','fallback-cpu','codec-loading','face','morph','export','route-admitted','photo-select','photo-preview','photo-crop','photo-align','photo-encode','storage','cache-trouble','download-attempt']);
 const TERMINAL=new Set(['completed','cancelled','failed','interrupted']);
 let bundle,provider,device=null,consented=false,basis=null,session=null,run=null,started=0;
 let runAction,jobEnded=null;
@@ -70,11 +70,15 @@ function machine(){
  };
 }
 function buildId(){try{return process.env.FACEMORPH_BUILD_ID||'development';}catch{return 'development';}}
-const ERROR_KINDS=['aborted','memory','integrity','network','unsupported','timeout','storage','decode','unknown'];
+const ERROR_KINDS=['aborted','memory','integrity','network','unsupported','timeout','storage','decode','stalled','http','unknown'];
 /** Buckets an error by class without ever forwarding its message. */
 function classify(error){
  const name=String(error?.name||''),text=String(error?.message||'');
  if(name==='AbortError')return 'aborted';
+ // A download that went quiet, and a server (or something between) that answered with an error status, are the two
+ // things a stopped download most needs told apart (4 December 2026). Both are read from the model cache's wording.
+ if(error?.stalled===true||/stopped receiving data/i.test(text))return 'stalled';
+ if(Number.isInteger(error?.status)&&error.status>0||/\(HTTP \d{3}\)|opaque response/.test(text))return 'http';
  if(name==='QuotaExceededError'||/quota|storage|disappeared|acquire again/i.test(text))return 'storage';
  if(name==='NotSupportedError'||/not supported|unsupported/i.test(text))return 'unsupported';
  if(name==='RangeError'||/out of memory|allocation|Array buffer allocation/i.test(text))return 'memory';
@@ -99,6 +103,8 @@ function withdraw(){
  // let a later yes in the same tab deliver records from before the withdrawal.
  batch=[];if(batchTimer){clearTimeout(batchTimer);batchTimer=null;}
  try{sessionStorage.removeItem(BATCH_KEY);}catch{}
+ // The local copy kept for "Email us" goes with them, for the same reason.
+ localLog=[];try{sessionStorage.removeItem(LOG_KEY);}catch{}
  // The device id exists only to group one consenting device's runs. Withdrawal ends that.
  device=null;try{localStorage.removeItem(DEVICE);}catch{}
 }
@@ -120,7 +126,24 @@ let staged=[];
 function stash(item){staged.push(item);if(staged.length>STAGE_LIMIT)staged.shift();}
 /** Sends what was staged before consent, oldest first, once the tester agrees. */
 function sendStaged(){const pending=staged;staged=[];if(pending.length)void deliver(pending);}
-function record(payload,{terminal=false}={}){return {payload,run,bundle,provider,terminal};}
+/**
+ * A local copy of recent records, for the visitor to send by hand when the collector cannot be reached (4 December
+ * 2026: a work laptop's network stopped model downloads, and its mail client was blocked too). It holds exactly the
+ * allowlisted records the collector would get, staged or sent, and lives in this tab's session storage only: it
+ * survives a refresh, never leaves the device on its own, and is cleared when reporting is turned off. The visitor
+ * saves it as a file from the "Email us" link.
+ */
+const LOG_KEY='facemorph-debug-log-v1',LOG_LIMIT=400;
+let localLog=(()=>{try{const saved=JSON.parse(sessionStorage.getItem(LOG_KEY)||'[]');return Array.isArray(saved)?saved.slice(-LOG_LIMIT):[];}catch{return [];}})();
+function keep(item){
+ localLog.push({at:new Date().toISOString(),run:item.run,provider:item.provider,...item.payload});
+ if(localLog.length>LOG_LIMIT)localLog=localLog.slice(-LOG_LIMIT);
+ try{sessionStorage.setItem(LOG_KEY,JSON.stringify(localLog));}catch{}
+}
+/** Whether reports reach the collector from here: a blocked collector is itself the finding on a filtered network. */
+const transport={posts:0,ok:0,failed:0,last:'',lastAt:''};
+function delivered(outcome){transport.posts++;outcome==='ok'?transport.ok++:transport.failed++;transport.last=outcome;transport.lastAt=new Date().toISOString();}
+function record(payload,{terminal=false,run:own=run,provider:via=provider}={}){return {payload,run:own,bundle,provider:via,terminal};}
 /**
  * Events leave in batches, not one POST each.
  *
@@ -181,6 +204,7 @@ function requeue(items){
 }
 function send(payload,options){
  const item=record(payload,options);
+ keep(item);
  if(!enabled()){stash(item);return;}
  batch.push(item);persistBatch();
  if(item.terminal||batch.length>=BATCH_MAX){flushBatch();return;}
@@ -211,9 +235,10 @@ async function deliver(items,once=null){
   const body={schemaVersion:1,session:sendingSession,run:lead.run,...(once||!device?{}:{device}),consent:once?'once':basis||'legacy',provider:lead.provider,bundle:lead.bundle,
    events:items.map(item=>({...item.payload,...(item.run!==lead.run?{run:item.run}:{}),...(item.provider!==lead.provider?{provider:item.provider}:{})}))};
   const response=await fetch(collectorEndpoint(globalThis.location?.hostname),{method:'POST',credentials:'omit',keepalive:terminal,headers:{'Content-Type':'application/json','X-Facemorph-Diagnostics-Consent':'session-v1'},signal:controller.signal,body:JSON.stringify(body)});
+  delivered(response.ok?'ok':'http-'+response.status);
   if(live())for(const item of items)account(item,response.ok,!!once);
   if(!response.ok&&!once&&live())requeue(items);
- }catch{if(live()){for(const item of items)account(item,false,!!once);if(!once)requeue(items);}}
+ }catch(error){delivered(controller.signal.aborted?'timeout':error?.name==='TypeError'?'network':'error');if(live()){for(const item of items)account(item,false,!!once);if(!once)requeue(items);}}
  finally{clearTimeout(timer);owners.delete(controller);}
 }
 /**
@@ -250,6 +275,27 @@ if(typeof document!=='undefined')document.addEventListener('visibilitychange',on
  * against, and never the *previous* run's id either. It stands until the next run replaces it.
  */
 function summary(){const of=tally?.run||'';return {enabled:consented,basis,reference:of,once:!!tally?.once,sent:tally?.sent||0,failed:tally?.failed||0,staged:staged.length,sendable:failedRun?staged.filter(item=>item.run===failedRun).length:0,failedRun:failedRun||'',persisted};}
+// One file's network attempt during a model download (4 December 2026), in closed words and bounded numbers: which
+// pinned file (its public manifest digest), which try, the site or the mirror, the HTTP status if one came back,
+// how much of the file arrived, how long until the server answered and how long the try took, and why it ended.
+const ATTEMPT_FAILURES=['stalled','http','opaque','network','timeout','integrity','oversize','no-body','storage','other','recovered'];
+/** Where a model download that did not complete stopped, before or after the network (pumpDownloads). */
+const DOWNLOAD_STEPS=['setup','approval','busy','route-failed','no-photo','error','incomplete','verify','not-kept','job','cancelled'];
+const ATTEMPT_LIMIT=60;
+const kb=n=>Number.isFinite(n)&&n>=0?Math.min(4194304,Math.round(n/1024)):undefined;
+const mb=n=>Number.isFinite(n)&&n>=0?Math.min(4096,Math.round(n/1048576)):undefined;
+const ms=n=>Number.isFinite(n)&&n>=0?Math.min(86400000,Math.round(n)):undefined;
+const count=n=>Number.isInteger(n)&&n>=0&&n<=10000?n:undefined;
+function attemptFields(event){
+ return {asset:/^[a-f0-9]{64}$/.test(event.asset||'')?event.asset:undefined,
+  attempt:Number.isInteger(event.attempt)&&event.attempt>0&&event.attempt<=100?event.attempt:undefined,
+  mirror:typeof event.mirror==='boolean'?event.mirror:undefined,
+  failure:ATTEMPT_FAILURES.includes(event.failure)?event.failure:undefined,
+  retrying:typeof event.retrying==='boolean'?event.retrying:undefined,
+  receivedKb:kb(event.received),assetKb:kb(event.size),attemptMs:ms(event.attemptMs),headersMs:ms(event.headersMs),
+  httpStatus:Number.isInteger(event.httpStatus)&&event.httpStatus>=100&&event.httpStatus<=599?event.httpStatus:undefined};
+}
+let attemptsThisRun=0;
 export const diagnostics={
  enable(value,how='checkbox'){
   if(value){
@@ -314,7 +360,7 @@ export const diagnostics={
  bundle(value){bundle=/^[a-f0-9]{64}$/.test(value||'')?value:undefined;openRun();},
  start(action,requestedProvider='auto'){
   provider=['auto','cpu','webgl','webgpu'].includes(requestedProvider)?requestedProvider:'auto';runAction=action==='morph'?'morph':action==='photo'?'photo':action==='face'?'face':'faces';
-  run=crypto.randomUUID();started=performance.now();lastStageAt.clear();finished=false;interrupted=false;tally=null;
+  run=crypto.randomUUID();started=performance.now();lastStageAt.clear();finished=false;interrupted=false;tally=null;attemptsThisRun=0;
   pendingStart={event:'start',action:action==='morph'?'morph':action==='photo'?'photo':'faces',...environment(),language:navigator.language.replace(/[^A-Za-z-]/g,'').slice(0,20),build:buildId()};
   if(bundle)openRun();
   notice(consented?'enabled':'disabled');if(consented)reference('open');
@@ -333,6 +379,7 @@ export const diagnostics={
   if(stage==='cache-trouble'&&run){openRun();send({event:'stage',stage,
    cacheStatus:['quota-exceeded','save-failed','storage-unavailable','missing-after-acquire','repairing','corrupt-removed'].includes(event.cacheStatus)?event.cacheStatus:undefined,
    elapsedMs:Math.round(performance.now()-started)});return;}
+  if(stage==='download-attempt'&&run){if(attemptsThisRun++>=ATTEMPT_LIMIT)return;openRun();send({event:'stage',stage,...attemptFields(event),elapsedMs:Math.round(performance.now()-started)});return;}
   if(stage==='storage'&&run){openRun();send({event:'stage',stage,persisted:event.persisted===true,usageMb:Number.isFinite(event.usageMb)?event.usageMb:undefined,quotaMb:Number.isFinite(event.quotaMb)?event.quotaMb:undefined,elapsedMs:Math.round(performance.now()-started)});return;}
   if(['cpu','webgl','webgpu','native-cpu','native-gpu'].includes(event.provider))provider=event.provider;
   if(!run||!allowedStages.has(stage))return;
@@ -353,6 +400,46 @@ export const diagnostics={
   if(!run||finished)return;finished=true;
   if(status==='failed')failedRun=run;
   terminate(status,{errorCode:error?(error.name==='AbortError'?'cancelled':'operation_failed'):undefined,errorStage:allowedStages.has(context.stage)?context.stage:undefined,errorKind:error?classify(error):undefined});
+ },
+ /**
+  * A model download the visitor asked for (the model toast) is its own run, beside any job's: it opens with the
+  * environment, records storage, progress by tenths and every failed or recovered file attempt, and closes with
+  * where it stopped. Without it a download that "stopped" left no record at all (4 December 2026).
+  */
+ download(scope){
+  const id=crypto.randomUUID(),began=performance.now();
+  let attempts=0,ended=false,lastTenth=-1;
+  const at=()=>Math.round(performance.now()-began);
+  const put=(payload,terminal=false)=>send(payload,{terminal,run:id,provider:'auto'});
+  put({event:'start',action:'download',downloadScope:scope==='photo'?'photo':'route',...environment(),language:navigator.language.replace(/[^A-Za-z-]/g,'').slice(0,20),build:buildId()});
+  return {
+   run:id,
+   storage(facts={}){if(!ended)put({event:'stage',stage:'storage',persisted:facts.persisted===true,usageMb:Number.isFinite(facts.usageMb)?facts.usageMb:undefined,quotaMb:Number.isFinite(facts.quotaMb)?facts.quotaMb:undefined,elapsedMs:at()});},
+   progress(loaded,total){
+    if(ended||!(total>0)||!Number.isFinite(loaded))return;
+    const tenth=Math.min(10,Math.floor(loaded/total*10));if(tenth<=lastTenth)return;lastTenth=tenth;
+    put({event:'stage',stage:'asset-acquisition',modelLoadedMb:mb(loaded),modelTotalMb:mb(total),elapsedMs:at()});
+   },
+   attempt(event){if(!ended&&attempts++<ATTEMPT_LIMIT)put({event:'stage',stage:'download-attempt',...attemptFields(event),elapsedMs:at()});},
+   finish(status,{step,error,assets,acquired,loaded,total}={}){
+    if(ended)return;ended=true;
+    const event=TERMINAL.has(status)?status:'failed';
+    if(event==='failed')failedRun=id;
+    put({event,elapsedMs:at(),downloadStep:DOWNLOAD_STEPS.includes(step)?step:undefined,
+     errorCode:error?(error.name==='AbortError'?'cancelled':'operation_failed'):undefined,errorKind:error?classify(error):undefined,
+     assets:count(assets),acquired:count(acquired),modelLoadedMb:mb(loaded),modelTotalMb:mb(total)},true);
+    if(consented)window.dispatchEvent(new CustomEvent('facemorph-run-reference',{detail:{run:id,state:'closed',terminal:event}}));
+   }
+  };
+ },
+ /**
+  * Everything this tab kept, as one object for the visitor to save and send by hand ("Email us", second click):
+  * the same allowlisted records the collector takes, plus whether the collector could be reached from here.
+  */
+ exportLog(){
+  return {format:'facemorph-debug-bundle-v1',createdAt:new Date().toISOString(),origin:globalThis.location?.origin||'',
+   build:buildId(),bundle:bundle||null,reporting:consented?basis:'off',environment:environment(),
+   transport:{...transport},records:localLog.slice()};
  },
  status(){return summary();},
  /** The event names that close a run. A run with none of these never finished reporting. */

@@ -587,3 +587,93 @@ test('the region default ends on 14 December 2026: none new, a stored default is
     delete globalThis.location;
   }
 });
+
+// 4 December 2026: a work laptop's model download "stopped" every time and left no record at all, because a download
+// started from the model toast was not a run. It is now its own run beside any job's, and every row it sends is one the
+// collector accepts.
+test('a model download is its own run, records each file attempt, and closes with where it stopped', async () => {
+  const { diagnostics, posts, events } = await fresh();
+  diagnostics.enable(true, 'region-default'); diagnostics.bundle('b'.repeat(64));
+  diagnostics.start('faces', 'cpu');
+  const job = diagnostics.status().reference || null;
+  const dl = diagnostics.download('photo');
+  dl.storage({ persisted: false, usageMb: 3, quotaMb: 39322 });
+  dl.progress(0, 100 * 1048576); dl.progress(5 * 1048576, 100 * 1048576); dl.progress(12 * 1048576, 100 * 1048576);
+  dl.attempt({ asset: 'c'.repeat(64), attempt: 1, mirror: false, failure: 'stalled', retrying: true, received: 10 * 1048576 + 5, size: 24135856, attemptMs: 41000, headersMs: 220 });
+  dl.attempt({ asset: 'https://next.facemorph.me/runtime/x', attempt: 2, mirror: true, failure: 'made-up', retrying: false, httpStatus: 403, received: 0, size: 24135856, attemptMs: 90 });
+  diagnostics.stage('model-loading', { elapsedMs: 10 });
+  dl.finish('failed', { step: 'incomplete', error: new Error('The model download stopped receiving data. Parts already downloaded are kept: try again in a few minutes.'), assets: 9, acquired: 3, loaded: 12 * 1048576, total: 100 * 1048576 });
+  await settle(diagnostics);
+  const mine = posts.map(p => p.body).filter(b => b.run === dl.run);
+  assert.deepEqual(mine.map(b => b.event + ':' + (b.stage || b.action || '')),
+    ['start:download', 'stage:storage', 'stage:asset-acquisition', 'stage:asset-acquisition', 'stage:download-attempt', 'stage:download-attempt', 'failed:']);
+  assert.equal(mine[0].downloadScope, 'photo');
+  const [first, second] = mine.filter(b => b.stage === 'download-attempt');
+  assert.deepEqual({ ...first, elapsedMs: 0 }, { ...first, elapsedMs: 0, asset: 'c'.repeat(64), attempt: 1, mirror: false, failure: 'stalled', retrying: true, receivedKb: 10240, assetKb: 23570, attemptMs: 41000, headersMs: 220 });
+  assert.equal(second.asset, undefined, 'a URL is never a file identity');
+  assert.equal(second.failure, undefined, 'an unknown failure word is dropped');
+  assert.equal(second.httpStatus, 403);
+  const end = mine.at(-1);
+  assert.equal(end.downloadStep, 'incomplete'); assert.equal(end.errorKind, 'stalled'); assert.equal(end.assets, 9); assert.equal(end.acquired, 3);
+  assert.equal(end.modelLoadedMb, 12); assert.equal(end.modelTotalMb, 100);
+  for (const row of posts.map(p => p.body)) assert.doesNotThrow(() => checkedEvent(row), JSON.stringify(row));
+  assert.ok(posts.map(p => p.body).some(b => b.stage === 'model-loading' && b.run !== dl.run), 'the job keeps its own run');
+  assert.ok(events.some(e => e?.run === dl.run && e.state === 'closed'), 'the download run is handed out as a reference');
+  assert.notEqual(job, dl.run);
+});
+
+test('a download run records at most sixty attempts, and an HTTP failure is classified as one', async () => {
+  const { diagnostics, posts } = await fresh();
+  diagnostics.enable(true, 'checkbox');
+  const dl = diagnostics.download('route');
+  for (let i = 1; i <= 80; i++) dl.attempt({ attempt: Math.min(i, 100), failure: 'network', retrying: true });
+  dl.finish('failed', { step: 'error', error: Object.assign(new Error('A model file could not be downloaded (HTTP 403).'), { name: 'Error' }) });
+  dl.attempt({ attempt: 1, failure: 'network' });
+  await settle(diagnostics);
+  const mine = posts.map(p => p.body).filter(b => b.run === dl.run);
+  assert.equal(mine.filter(b => b.stage === 'download-attempt').length, 60);
+  assert.equal(mine.at(-1).errorKind, 'http');
+  assert.equal(mine.at(-1).event, 'failed');
+});
+
+test('the local debug log keeps what the collector would get, survives a refresh, and goes when reporting is turned off', async () => {
+  const session = new Map();
+  globalThis.sessionStorage = { getItem: k => session.has(k) ? session.get(k) : null, setItem: (k, v) => session.set(k, String(v)), removeItem: k => session.delete(k) };
+  try {
+    let { diagnostics } = await fresh();
+    // Reporting off: nothing is sent, but the tab keeps its own copy for the visitor to save by hand.
+    const dl = diagnostics.download('photo');
+    dl.attempt({ attempt: 1, failure: 'stalled', retrying: true, received: 1024, size: 4096 });
+    dl.finish('failed', { step: 'incomplete' });
+    let bundle = diagnostics.exportLog();
+    assert.equal(bundle.format, 'facemorph-debug-bundle-v1');
+    assert.equal(bundle.reporting, 'off');
+    assert.deepEqual(bundle.records.map(r => r.event + ':' + (r.stage || r.action || '')), ['start:download', 'stage:download-attempt', 'failed:']);
+    assert.ok(bundle.records.every(r => r.run === dl.run && typeof r.at === 'string'));
+    assert.deepEqual(bundle.transport, { posts: 0, ok: 0, failed: 0, last: '', lastAt: '' });
+    // A refresh (a fresh module in the same tab) still has it.
+    ({ diagnostics } = await fresh());
+    assert.equal(diagnostics.exportLog().records.length, 3);
+    // A collector that cannot be reached is itself recorded.
+    globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
+    diagnostics.enable(true, 'checkbox');
+    diagnostics.download('route').finish('failed', { step: 'setup' });
+    await settle(diagnostics);
+    assert.equal(diagnostics.exportLog().transport.last, 'network');
+    assert.ok(diagnostics.exportLog().transport.failed >= 1);
+    diagnostics.enable(false, 'checkbox');
+    assert.deepEqual(diagnostics.exportLog().records, []);
+    assert.equal(session.has('facemorph-debug-log-v1'), false);
+  } finally { delete globalThis.sessionStorage; }
+});
+
+test('a photo run opens with an action the collector accepts', async () => {
+  const { diagnostics, posts } = await fresh();
+  diagnostics.enable(true, 'checkbox'); diagnostics.bundle('d'.repeat(64));
+  diagnostics.start('photo');
+  diagnostics.finish('completed');
+  await settle(diagnostics);
+  const start = posts.map(p => p.body).find(b => b.event === 'start');
+  assert.equal(start.action, 'photo');
+  assert.doesNotThrow(() => checkedEvent(start));
+});

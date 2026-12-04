@@ -294,7 +294,7 @@ export function Explain({ route = '', reference = '' }: { route?: string; refere
         <summary>{"What's in a debug report?"}</summary>
         <p>
           {
-            'A random ID for the report, the site version, your browser and operating system, rough device facts like the number of processor cores, which processing mode was used, how long each step took, and error codes. Never your photos, words, faces or videos. Reports are kept with no deletion date.'
+            "A random ID for the report, the site version, your browser and operating system, rough device facts like the number of processor cores, which processing mode was used, how long each step took, how model downloads went (which model file, each try, the server's status code and how much of the file arrived), and error codes. Never your photos, words, faces or videos. Reports are kept with no deletion date."
           }
         </p>
         <p>
@@ -305,6 +305,11 @@ export function Explain({ route = '', reference = '' }: { route?: string; refere
         <p>
           {
             'After an error you can send just that one report with Send this report; reporting stays off. Turning reporting off stops sending at once and discards anything not yet sent.'
+          }
+        </p>
+        <p>
+          {
+            'This tab also keeps a copy of its recent report records. If reports cannot reach us, or your email app does not open, click Email us a second time to save that copy as a file and send it yourself. The copy never leaves the tab on its own, and is cleared when you turn reporting off or close the tab.'
           }
         </p>
         <p>

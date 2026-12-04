@@ -128,3 +128,24 @@ test('GET /diagnostics/region says only whether opt-in consent is required, fail
   }
   assert.equal((await ask('AU', 'POST')).status, 405);
 });
+
+// 4 December 2026: a model download is its own run, with one row per failed or recovered file attempt. The collector
+// takes exactly those closed words and bounded numbers, and refuses a URL, free text or an out-of-range value.
+test('a model download run and its file attempts are collectable, and nothing looser is', async () => {
+  const {puts, env} = store();
+  const attempt = {...event(), stage: 'download-attempt', asset: 'c'.repeat(64), attempt: 2, mirror: true, failure: 'stalled', retrying: true, receivedKb: 10240, assetKb: 23570, attemptMs: 41000, headersMs: 220, httpStatus: 200};
+  const start = {...event(), event: 'start', action: 'download', downloadScope: 'photo'};
+  delete start.stage;
+  const end = {...event(), event: 'failed', downloadStep: 'incomplete', errorKind: 'stalled', assets: 9, acquired: 3, modelLoadedMb: 12, modelTotalMb: 100};
+  delete end.stage;
+  const photo = {...start, action: 'photo'};
+  delete photo.downloadScope;
+  for (const value of [start, attempt, end, photo]) assert.equal((await worker.fetch(request(value), env)).status, 204, JSON.stringify(value));
+  for (const value of [
+    {...attempt, asset: 'https://next.facemorph.me/runtime/assets/x.bin'},
+    {...attempt, attempt: 0}, {...attempt, httpStatus: 999}, {...attempt, failure: 'connection reset by proxy'},
+    {...attempt, receivedKb: -1}, {...attempt, mirror: 'yes'}, {...attempt, headersMs: 1.5},
+    {...end, downloadStep: 'somewhere'}, {...end, assets: 1e6}, {...start, downloadScope: 'everything'}, {...start, action: 'upload'}
+  ]) assert.equal((await worker.fetch(request(value), env)).status, 400, JSON.stringify(value));
+  assert.equal(puts.length, 4);
+});

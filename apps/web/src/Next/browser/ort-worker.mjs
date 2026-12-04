@@ -57,7 +57,15 @@ budget.attach(({loaded,total,fetched,fetchedTotal},progressOnly)=>report(current
 const CACHE_TROUBLE=new Set(['quota-exceeded','save-failed','storage-unavailable',
  'missing-after-acquire','repairing','corrupt-removed']);
 const troubleSeen=new Set();
+// One file's failed or recovered network attempt (4 December 2026): the debug record says which file, which try, site
+// or mirror, how far it got and why it ended, so a download that "stops" on one network can be told apart from a
+// server fault. Closed words, sizes and timings only.
+const ATTEMPT_STATUS=new Set(['attempt-failed','attempt-recovered']);
 const cacheReport=event=>{
+ if(ATTEMPT_STATUS.has(event.status)){
+  report(currentId,'download-attempt',{asset:event.sha256,attempt:event.attempt,mirror:event.mirror,failure:event.failure,retrying:event.retrying,received:event.received,size:event.size,attemptMs:event.ms,headersMs:event.headersMs,httpStatus:event.httpStatus});
+  return;
+ }
  if(CACHE_TROUBLE.has(event.status)){
   const key=event.status+':'+event.sha256;
   if(!troubleSeen.has(key)){troubleSeen.add(key);

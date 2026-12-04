@@ -336,6 +336,79 @@ interface Transfer {
   payer(): AcquisitionGrant;
   priority(): AcquisitionPriority;
 }
+/** What one attempt at one file saw: filled in as it goes, so a failure can say how far it got. */
+interface AttemptProbe {
+  began: number;
+  headersAt?: number;
+  received: number;
+  stalled?: boolean;
+}
+const now = () => (typeof performance === 'undefined' ? Date.now() : performance.now());
+/**
+ * Why one attempt ended, from a closed vocabulary (4 December 2026: a work laptop's download stopped every time and
+ * nothing recorded why). Never the error's text, which can carry a URL.
+ */
+export const ATTEMPT_FAILURES = Object.freeze([
+  'stalled',
+  'http',
+  'opaque',
+  'network',
+  'timeout',
+  'integrity',
+  'oversize',
+  'no-body',
+  'storage',
+  'other',
+] as const);
+function failureKind(error: unknown): string {
+  const e = error as (Err & { stalled?: boolean }) | null;
+  const text = String(e?.message ?? '');
+  if (e?.stalled) return 'stalled';
+  if (typeof e?.status === 'number' && e.status > 0) return 'http';
+  if (/opaque response/.test(text)) return 'opaque';
+  if (e?.name === 'TimeoutError' || /timed out|deadline/i.test(text)) return 'timeout';
+  if (e?.name === 'QuotaExceededError') return 'storage';
+  if (/integrity mismatch/.test(text)) return 'integrity';
+  if (/exceeds declared size/.test(text)) return 'oversize';
+  if (/no readable body/.test(text)) return 'no-body';
+  if (error instanceof TypeError) return 'network';
+  return 'other';
+}
+/** One attempt's facts for observers: hashes, sizes, timings and closed words only (no URL, no error text). */
+function attemptFact(
+  part: Asset,
+  attempt: number,
+  mirror: boolean,
+  probe: AttemptProbe,
+  failure: string,
+  retrying: boolean,
+  error?: unknown,
+): CacheEvent {
+  const ended = now();
+  const status = (error as Err | undefined)?.status;
+  return {
+    status: failure === 'recovered' ? 'attempt-recovered' : 'attempt-failed',
+    sha256: part.sha256,
+    attempt: attempt + 1,
+    mirror,
+    failure,
+    retrying,
+    received: probe.received,
+    size: part.size,
+    ms: Math.max(0, Math.round(ended - probe.began)),
+    ...(typeof status === 'number' && status > 0 ? { httpStatus: status } : {}),
+    ...(probe.headersAt === undefined
+      ? {}
+      : { headersMs: Math.max(0, Math.round(probe.headersAt - probe.began)) }),
+  };
+}
+const observe = (listener: (event: CacheEvent) => void, event: CacheEvent) => {
+  try {
+    listener(event);
+  } catch {
+    /* observers cannot break acquisition */
+  }
+};
 /** The same path on another origin. */
 const onOrigin = (url: string, origin: string) => new URL(new URL(url).pathname, origin).href;
 async function fetchVerifiedChunk(
@@ -346,29 +419,40 @@ async function fetchVerifiedChunk(
   delays: readonly number[] = CHUNK_RETRY_DELAYS_MS,
   alternates: readonly string[] = [],
   stallMs: number = CHUNK_STALL_MS,
+  onAttempt: (event: CacheEvent) => void = () => {},
 ): Promise<Uint8Array<ArrayBuffer>> {
   let first: unknown;
   for (let attempt = 0; ; attempt++) {
     const fromMirror = alternates.length > 0 && attempt % 2 === 1;
+    const probe: AttemptProbe = { began: now(), received: 0 };
     try {
       const url = fromMirror
         ? onOrigin(part.url, alternates[((attempt - 1) / 2) % alternates.length]!)
         : attempt
           ? Object.assign(new URL(part.url), { search: `retry=${attempt}` }).href
           : part.url;
-      return await fetchChunkOnce(
+      const bytes = await fetchChunkOnce(
         attempt ? { ...part, url } : part,
         download,
         signal,
         transfer,
         stallMs,
+        probe,
       );
+      // A chunk that needed more than one try says which try got it, so a report shows recovery as well as failure.
+      if (attempt)
+        observe(onAttempt, attemptFact(part, attempt, fromMirror, probe, 'recovered', false));
+      return bytes;
     } catch (error) {
       check(signal);
       if (error instanceof GrantRefused) throw error; // more attempts would need more than was approved
       first ??= error; // the site's own answer is the one worth reporting
-      if (attempt >= delays.length || !(fromMirror || retryable(error)))
-        throw fromMirror ? first : error;
+      const retrying = attempt < delays.length && (fromMirror || retryable(error));
+      observe(
+        onAttempt,
+        attemptFact(part, attempt, fromMirror, probe, failureKind(error), retrying, error),
+      );
+      if (!retrying) throw fromMirror ? first : error;
       await pauseFor(delays[attempt]!, signal);
     }
   }
@@ -393,6 +477,7 @@ async function fetchChunkOnce(
   signal: AbortSignal,
   transfer: Transfer,
   stallMs: number,
+  probe: AttemptProbe = { began: now(), received: 0 },
 ): Promise<Uint8Array<ArrayBuffer>> {
   // Every byte of every attempt counts against the grant; the attempt reserves its chunk before asking.
   const charge = chargeGrant(transfer.payer(), part.sha256, part.size);
@@ -411,6 +496,7 @@ async function fetchChunkOnce(
   try {
     quiet();
     const body = await download(part, attempt.signal);
+    probe.headersAt = now();
     if (!body) throw new Error('Asset response has no readable body');
     const reader = body.getReader();
     try {
@@ -423,6 +509,7 @@ async function fetchChunkOnce(
         if (at + value.byteLength > part.size) throw new Error('Asset exceeds declared size');
         out.set(value, at);
         at += value.byteLength;
+        probe.received = at;
       }
     } catch (error) {
       void reader.cancel(error).catch(() => {});
@@ -433,7 +520,11 @@ async function fetchChunkOnce(
   } catch (error) {
     attempt.abort(error); // stop unfinished I/O on failure, not a fully consumed response
     check(signal); // the caller's own cancellation wins over anything below
-    throw attempt.signal.reason === stall ? stall : error;
+    if (attempt.signal.reason === stall) {
+      probe.stalled = true;
+      throw stall;
+    }
+    throw error;
   } finally {
     clearTimeout(timer);
     signal.removeEventListener('abort', relay);
@@ -621,6 +712,7 @@ export async function acquireUncachedBytes(
           retryDelaysMs,
           alternates,
           stallMs,
+          emit,
         );
         if (!out) {
           emit({ status: 'verified', sha256: asset.sha256, bytes: asset.size });
@@ -720,6 +812,7 @@ function counted(
   body: ReadableStream<Uint8Array>,
   asset: Asset,
   emit: (event: CacheEvent) => void,
+  onBytes: (seen: number) => void = () => {},
 ): ReadableStream<Uint8Array> {
   const reader = body.getReader();
   let seen = 0;
@@ -732,6 +825,7 @@ function counted(
         return;
       }
       seen += value.byteLength;
+      onBytes(seen);
       if (seen - announced >= PROGRESS_INTERVAL_BYTES) {
         announced = seen;
         emit({
@@ -874,7 +968,16 @@ export function createModelCache({
     }
   };
   const chunk = (unit: Asset, signal: AbortSignal, transfer: Transfer) =>
-    fetchVerifiedChunk(unit, fetchBody, signal, transfer, retryDelaysMs, alternates, stallMs);
+    fetchVerifiedChunk(
+      unit,
+      fetchBody,
+      signal,
+      transfer,
+      retryDelaysMs,
+      alternates,
+      stallMs,
+      (event) => emit(event),
+    );
   const pending = new Map<string, Pending>();
   const queue: Task[] = [];
   let active = 0;
@@ -1208,6 +1311,7 @@ export function createModelCache({
     };
     let body: ReadableStream<Uint8Array> | null;
     let settlePlain: (() => void) | undefined;
+    let plainProbe: AttemptProbe | undefined;
     const chunks = asset.chunks;
     if (chunks && globalThis.crypto?.subtle) {
       // Read-ahead (measured on eris, 150 MiB model prefix): chunks fetched one at a time and hashed in
@@ -1331,22 +1435,35 @@ export function createModelCache({
       const slot = slots ? await slots.take(transfer.priority(), signal) : () => {};
       held.add(slot);
       let charge: ReturnType<typeof chargeGrant> | undefined;
+      plainProbe = { began: now(), received: 0 };
       try {
         charge = chargeGrant(transfer.payer(), asset.sha256, asset.size);
         body = charged(await fetchBody(asset, signal), charge);
+        plainProbe.headersAt = now();
       } catch (error) {
         charge?.settle();
         letGo(slot); // a refused grant gives its slot back at once
+        // A single-request asset (over the shard size, unchunked) has no retry: its one attempt is the record.
+        if (!(error instanceof GrantRefused) && !signal.aborted)
+          emit(attemptFact(asset, 0, false, plainProbe, failureKind(error), false, error));
         throw error;
       }
       const settle = charge;
       settlePlain = () => settle.settle();
     }
     let streamFailure: unknown;
+    const probe = plainProbe;
     const verified = new Response(
-      verifiedStream(counted(body!, asset, emit), asset, signal, (error) => {
-        streamFailure = error;
-      }),
+      verifiedStream(
+        counted(body!, asset, emit, (seen) => {
+          if (probe) probe.received = seen;
+        }),
+        asset,
+        signal,
+        (error) => {
+          streamFailure = error;
+        },
+      ),
       {
         headers: {
           'Content-Type': 'application/octet-stream',
@@ -1371,6 +1488,9 @@ export function createModelCache({
         status: quota ? 'quota-exceeded' : 'save-failed',
         sha256: asset.sha256,
       });
+      // How far the one request for a large unchunked file got before the network (or the store) gave up.
+      if (probe && streamFailure !== undefined && !signal.aborted)
+        emit(attemptFact(asset, 0, false, probe, failureKind(streamFailure), false, streamFailure));
       throw quota ? new CacheQuotaExceeded(asset.size, failure) : failure;
     } finally {
       for (const release of held) letGo(release); // deleting the visited entry is safe

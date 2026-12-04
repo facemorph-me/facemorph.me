@@ -40,7 +40,10 @@ export const SILENT_STAGES = new Set([
   'models-download',
   // Diagnostics-only: a visitor cannot act on a storage status mid-download, and acquisition
   // already speaks. It exists so a report can say why a gigabyte was fetched twice.
-  'cache-trouble'
+  'cache-trouble',
+  // Diagnostics-only: one file's failed or recovered network attempt, for the debug record. The download's own
+  // line (or the toast) already says what the visitor can do.
+  'download-attempt'
 ]);
 
 /** Stages that carry bytes and deserve a byte count rather than an indeterminate bar. */
