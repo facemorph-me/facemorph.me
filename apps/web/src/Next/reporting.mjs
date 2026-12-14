@@ -278,7 +278,11 @@ function summary(){const of=tally?.run||'';return {enabled:consented,basis,refer
 // One file's network attempt during a model download (4 December 2026), in closed words and bounded numbers: which
 // pinned file (its public manifest digest), which try, the site or the mirror, the HTTP status if one came back,
 // how much of the file arrived, how long until the server answered and how long the try took, and why it ended.
-const ATTEMPT_FAILURES=['stalled','http','opaque','network','timeout','integrity','oversize','no-body','storage','other','recovered'];
+const ATTEMPT_FAILURES=['stalled','http','opaque','network','timeout','integrity','oversize','no-body','storage','other','recovered','ok'];
+// A file asked for again as small pieces after every try at it was cut short (15 December 2026): when that started
+// (or, once pieces had rescued a file, that they were used first), and whether it recovered the file.
+const PIECES_STEPS=['started','preferred','recovered','failed'];
+const PIECES_LIMIT=40;
 /** Where a model download that did not complete stopped, before or after the network (pumpDownloads). */
 const DOWNLOAD_STEPS=['setup','approval','busy','route-failed','no-photo','error','incomplete','verify','not-kept','job','cancelled'];
 const ATTEMPT_LIMIT=60;
@@ -293,9 +297,15 @@ function attemptFields(event){
   failure:ATTEMPT_FAILURES.includes(event.failure)?event.failure:undefined,
   retrying:typeof event.retrying==='boolean'?event.retrying:undefined,
   receivedKb:kb(event.received),assetKb:kb(event.size),attemptMs:ms(event.attemptMs),headersMs:ms(event.headersMs),
-  httpStatus:Number.isInteger(event.httpStatus)&&event.httpStatus>=100&&event.httpStatus<=599?event.httpStatus:undefined};
+  httpStatus:Number.isInteger(event.httpStatus)&&event.httpStatus>=100&&event.httpStatus<=599?event.httpStatus:undefined,
+  piece:Number.isInteger(event.piece)&&event.piece>=0&&event.piece<4096?event.piece:undefined,
+  pieces:Number.isInteger(event.pieces)&&event.pieces>0&&event.pieces<=4096?event.pieces:undefined,
+  piecesStep:PIECES_STEPS.includes(event.piecesStep)?event.piecesStep:undefined,
+  tries:Number.isInteger(event.tries)&&event.tries>=0&&event.tries<=10000?event.tries:undefined};
 }
-let attemptsThisRun=0;
+/** Whether one more attempt row fits a run: piece summaries have their own allowance, so a long run keeps them. */
+const attemptFits=(event,counts)=>PIECES_STEPS.includes(event.piecesStep)?counts.pieces++<PIECES_LIMIT:counts.attempts++<ATTEMPT_LIMIT;
+let attemptsThisRun={attempts:0,pieces:0};
 export const diagnostics={
  enable(value,how='checkbox'){
   if(value){
@@ -360,7 +370,7 @@ export const diagnostics={
  bundle(value){bundle=/^[a-f0-9]{64}$/.test(value||'')?value:undefined;openRun();},
  start(action,requestedProvider='auto'){
   provider=['auto','cpu','webgl','webgpu'].includes(requestedProvider)?requestedProvider:'auto';runAction=action==='morph'?'morph':action==='photo'?'photo':action==='face'?'face':'faces';
-  run=crypto.randomUUID();started=performance.now();lastStageAt.clear();finished=false;interrupted=false;tally=null;attemptsThisRun=0;
+  run=crypto.randomUUID();started=performance.now();lastStageAt.clear();finished=false;interrupted=false;tally=null;attemptsThisRun={attempts:0,pieces:0};
   pendingStart={event:'start',action:action==='morph'?'morph':action==='photo'?'photo':'faces',...environment(),language:navigator.language.replace(/[^A-Za-z-]/g,'').slice(0,20),build:buildId()};
   if(bundle)openRun();
   notice(consented?'enabled':'disabled');if(consented)reference('open');
@@ -379,7 +389,7 @@ export const diagnostics={
   if(stage==='cache-trouble'&&run){openRun();send({event:'stage',stage,
    cacheStatus:['quota-exceeded','save-failed','storage-unavailable','missing-after-acquire','repairing','corrupt-removed'].includes(event.cacheStatus)?event.cacheStatus:undefined,
    elapsedMs:Math.round(performance.now()-started)});return;}
-  if(stage==='download-attempt'&&run){if(attemptsThisRun++>=ATTEMPT_LIMIT)return;openRun();send({event:'stage',stage,...attemptFields(event),elapsedMs:Math.round(performance.now()-started)});return;}
+  if(stage==='download-attempt'&&run){if(!attemptFits(event,attemptsThisRun))return;openRun();send({event:'stage',stage,...attemptFields(event),elapsedMs:Math.round(performance.now()-started)});return;}
   if(stage==='storage'&&run){openRun();send({event:'stage',stage,persisted:event.persisted===true,usageMb:Number.isFinite(event.usageMb)?event.usageMb:undefined,quotaMb:Number.isFinite(event.quotaMb)?event.quotaMb:undefined,elapsedMs:Math.round(performance.now()-started)});return;}
   if(['cpu','webgl','webgpu','native-cpu','native-gpu'].includes(event.provider))provider=event.provider;
   if(!run||!allowedStages.has(stage))return;
@@ -408,7 +418,7 @@ export const diagnostics={
   */
  download(scope){
   const id=crypto.randomUUID(),began=performance.now();
-  let attempts=0,ended=false,lastTenth=-1;
+  const attempts={attempts:0,pieces:0};let ended=false,lastTenth=-1;
   const at=()=>Math.round(performance.now()-began);
   const put=(payload,terminal=false)=>send(payload,{terminal,run:id,provider:'auto'});
   put({event:'start',action:'download',downloadScope:scope==='photo'?'photo':'route',...environment(),language:navigator.language.replace(/[^A-Za-z-]/g,'').slice(0,20),build:buildId()});
@@ -420,7 +430,7 @@ export const diagnostics={
     const tenth=Math.min(10,Math.floor(loaded/total*10));if(tenth<=lastTenth)return;lastTenth=tenth;
     put({event:'stage',stage:'asset-acquisition',modelLoadedMb:mb(loaded),modelTotalMb:mb(total),elapsedMs:at()});
    },
-   attempt(event){if(!ended&&attempts++<ATTEMPT_LIMIT)put({event:'stage',stage:'download-attempt',...attemptFields(event),elapsedMs:at()});},
+   attempt(event){if(!ended&&attemptFits(event,attempts))put({event:'stage',stage:'download-attempt',...attemptFields(event),elapsedMs:at()});},
    finish(status,{step,error,assets,acquired,loaded,total}={}){
     if(ended)return;ended=true;
     const event=TERMINAL.has(status)?status:'failed';

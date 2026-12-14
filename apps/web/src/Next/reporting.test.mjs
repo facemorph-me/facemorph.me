@@ -521,6 +521,9 @@ test('region default (30 November 2026): on only where the edge says consent is 
     return { ok, json: async () => ({ v: 1, consentRequired }) };
   };
   const nav = globalThis.navigator;
+  // The comparison period this pins ended on 14 December 2026 (the next test); run it inside that period.
+  const realNow = Date.now;
+  Date.now = () => Date.parse('2026-12-01T00:00:00Z');
   try {
     globalThis.location = { hostname: 'facemorph.me', protocol: 'https:' };
     const on = await fresh();
@@ -556,6 +559,7 @@ test('region default (30 November 2026): on only where the edge says consent is 
       assert.equal(await elsewhere.diagnostics.regionDefault(answer(false)), false, location.hostname);
     }
   } finally {
+    Date.now = realNow;
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: nav });
     delete globalThis.location;
   }
@@ -634,6 +638,34 @@ test('a download run records at most sixty attempts, and an HTTP failure is clas
   assert.equal(mine.filter(b => b.stage === 'download-attempt').length, 60);
   assert.equal(mine.at(-1).errorKind, 'http');
   assert.equal(mine.at(-1).event, 'failed');
+});
+
+test('a small-piece rescue is recorded: why it started, each piece try, and how it ended, beyond the attempt cap', async () => {
+  const { diagnostics, posts } = await fresh();
+  diagnostics.enable(true, 'checkbox');
+  const dl = diagnostics.download('photo');
+  for (let i = 1; i <= 70; i++) dl.attempt({ asset: 'c'.repeat(64), attempt: 1 + (i % 5), failure: 'stalled', retrying: true, received: 10 * 1048576, size: 16777216 });
+  dl.attempt({ asset: 'c'.repeat(64), piecesStep: 'started', failure: 'stalled', received: 10 * 1048576, size: 16777216 });
+  dl.attempt({ asset: 'c'.repeat(64), piece: 0, attempt: 1, mirror: false, failure: 'ok', retrying: false, received: 4194304, size: 4194304, attemptMs: 800 });
+  dl.attempt({ asset: 'c'.repeat(64), piecesStep: 'recovered', pieces: 4, tries: 5, size: 16777216, attemptMs: 4000 });
+  dl.attempt({ asset: 'c'.repeat(64), piecesStep: 'nonsense', piece: -3, pieces: 99999, tries: 1.5 });
+  dl.finish('completed', {});
+  await settle(diagnostics);
+  const rows = posts.map(p => p.body).filter(b => b.run === dl.run && b.stage === 'download-attempt');
+  const summaries = rows.filter(r => r.piecesStep);
+  assert.deepEqual(summaries.map(r => r.piecesStep), ['started', 'recovered'], 'summaries pass the 60-attempt cap');
+  assert.equal(summaries[0].failure, 'stalled'); assert.equal(summaries[0].receivedKb, 10240);
+  assert.equal(summaries[1].pieces, 4); assert.equal(summaries[1].tries, 5);
+  assert.equal(rows.filter(r => !r.piecesStep).length, 60);
+  for (const row of posts.map(p => p.body)) assert.doesNotThrow(() => checkedEvent(row), JSON.stringify(row));
+  const job = await fresh();
+  job.diagnostics.enable(true, 'checkbox');
+  job.diagnostics.start('photo', 'cpu');
+  job.diagnostics.stage('download-attempt', { asset: 'd'.repeat(64), piece: 2, attempt: 1, mirror: false, failure: 'ok', retrying: false, received: 4194304, size: 4194304, attemptMs: 700 });
+  await settle(job.diagnostics);
+  const pieceRow = job.posts.map(p => p.body).find(b => b.stage === 'download-attempt');
+  assert.equal(pieceRow.piece, 2); assert.equal(pieceRow.failure, 'ok');
+  assert.doesNotThrow(() => checkedEvent(pieceRow));
 });
 
 test('the local debug log keeps what the collector would get, survives a refresh, and goes when reporting is turned off', async () => {

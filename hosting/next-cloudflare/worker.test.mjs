@@ -149,3 +149,19 @@ test('a model download run and its file attempts are collectable, and nothing lo
   ]) assert.equal((await worker.fetch(request(value), env)).status, 400, JSON.stringify(value));
   assert.equal(puts.length, 4);
 });
+
+// 15 December 2026: a file whose every try was cut short is asked for again as small pieces. The record says when and
+// why that started, each piece's try (success included) and how it ended, in the same closed words and bounds.
+test('a small-piece rescue and its piece tries are collectable, and nothing looser is', async () => {
+  const {puts, env} = store();
+  const started = {...event(), stage: 'download-attempt', asset: 'c'.repeat(64), piecesStep: 'started', failure: 'stalled', receivedKb: 10240, assetKb: 23570};
+  const piece = {...event(), stage: 'download-attempt', asset: 'c'.repeat(64), piece: 3, attempt: 1, mirror: false, failure: 'ok', retrying: false, receivedKb: 4096, assetKb: 4096, attemptMs: 900};
+  const recovered = {...started, piecesStep: 'recovered', failure: undefined, pieces: 6, tries: 7, attemptMs: 5100};
+  delete recovered.failure;
+  for (const value of [started, piece, recovered]) assert.equal((await worker.fetch(request(value), env)).status, 204, JSON.stringify(value));
+  for (const value of [
+    {...started, piecesStep: 'sideways'}, {...piece, piece: -1}, {...piece, piece: 1.5}, {...piece, piece: 4096},
+    {...recovered, pieces: 0}, {...recovered, tries: 'seven'}, {...piece, failure: 'fine'}
+  ]) assert.equal((await worker.fetch(request(value), env)).status, 400, JSON.stringify(value));
+  assert.equal(puts.length, 3);
+});

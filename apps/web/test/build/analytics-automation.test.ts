@@ -6,7 +6,11 @@ import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 // @ts-expect-error untyped .mjs module
-import { ALLOW_AUTOMATION, allowed, HOST, HOSTS } from '../../src/Next/analytics.mjs';
+import { ALLOW_AUTOMATION, allowed, GA_UNTIL, HOST, HOSTS } from '../../src/Next/analytics.mjs';
+
+// What analytics did during the comparison period, which ended on 14 December 2026 (analytics.test.mjs pins the end):
+// on a clock inside that period, not today's.
+Date.now = () => (GA_UNTIL as number) - 7 * 86400000;
 
 const WEB = fileURLToPath(new URL('../..', import.meta.url));
 const KEY = 'import.meta.env.FACEMORPH_ANALYTICS_ALLOW_AUTOMATION';

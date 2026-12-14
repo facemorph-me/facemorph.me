@@ -20,6 +20,7 @@
   "/runtime/manifests/*": { "Cache-Control": "public, max-age=31536000, immutable" },
   "/runtime/photo/*": { "Cache-Control": "public, max-age=31536000, immutable" },
   "/runtime/encoder-stream/*": { "Cache-Control": "public, max-age=31536000, immutable" },
+  "/runtime/pieces/*": { "Cache-Control": "public, max-age=31536000, immutable" },
   "/runtime/manifest.json": { "Cache-Control": "no-cache" },
   "/runtime/qualification-manifest.json": { "Cache-Control": "no-cache" },
   "/catalogue.json": { "Cache-Control": "no-cache" },

@@ -43,7 +43,10 @@ export const SILENT_STAGES = new Set([
   'cache-trouble',
   // Diagnostics-only: one file's failed or recovered network attempt, for the debug record. The download's own
   // line (or the toast) already says what the visitor can do.
-  'download-attempt'
+  'download-attempt',
+  // Not shown: a large file's one request has gone quiet and is being waited out. It only tells the page the worker
+  // is still there, so the job is not given up before the download can end and fall back to small pieces.
+  'download-quiet'
 ]);
 
 /** Stages that carry bytes and deserve a byte count rather than an indeterminate bar. */

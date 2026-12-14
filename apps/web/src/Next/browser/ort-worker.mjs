@@ -59,11 +59,15 @@ const CACHE_TROUBLE=new Set(['quota-exceeded','save-failed','storage-unavailable
 const troubleSeen=new Set();
 // One file's failed or recovered network attempt (4 December 2026): the debug record says which file, which try, site
 // or mirror, how far it got and why it ended, so a download that "stops" on one network can be told apart from a
-// server fault. Closed words, sizes and timings only.
-const ATTEMPT_STATUS=new Set(['attempt-failed','attempt-recovered']);
+// server fault. Closed words, sizes and timings only. A file that went to small pieces (15 December 2026) adds when
+// and why that started and how it ended ('pieces'), and every try at each piece, success included ('attempt-ok').
+const ATTEMPT_STATUS=new Set(['attempt-failed','attempt-recovered','attempt-ok','pieces']);
 const cacheReport=event=>{
+ // A large file's one request is quiet and being waited out: any message keeps the page from giving the job up first.
+ if(event.status==='quiet'){report(currentId,'download-quiet');return;}
  if(ATTEMPT_STATUS.has(event.status)){
-  report(currentId,'download-attempt',{asset:event.sha256,attempt:event.attempt,mirror:event.mirror,failure:event.failure,retrying:event.retrying,received:event.received,size:event.size,attemptMs:event.ms,headersMs:event.headersMs,httpStatus:event.httpStatus});
+  report(currentId,'download-attempt',{asset:event.sha256,attempt:event.attempt,mirror:event.mirror,failure:event.failure,retrying:event.retrying,received:event.received,size:event.size,attemptMs:event.ms,headersMs:event.headersMs,httpStatus:event.httpStatus,
+   piece:event.piece,pieces:event.pieces,piecesStep:event.status==='pieces'?event.step:undefined,tries:event.tries});
   return;
  }
  if(CACHE_TROUBLE.has(event.status)){

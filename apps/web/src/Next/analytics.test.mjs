@@ -2,6 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {clean, allowed, deviceProperties, inputKind, HOST, MEASUREMENT_ID, GA_UNTIL, setStatsSink, modelArrival, jobStarted, jobFinished, setJobContext, resetVisitForTests, ARRIVAL_KEY} from './analytics.mjs';
 
+// These tests pin what Google Analytics did during the comparison period, which ended on 14 December 2026 (the test
+// 'Google Analytics stops for everyone' pins the end): they run on a clock inside that period, not today's.
+Date.now = () => GA_UNTIL - 7 * 86400000;
+
 const env = (over = {}) => ({location: {hostname: HOST, protocol: 'https:'}, navigator: {}, ...over});
 
 // After the production promotion (29 November 2026) facemorph.me serves this app, so it is a production host too.

@@ -420,8 +420,33 @@ async function fetchVerifiedChunk(
   alternates: readonly string[] = [],
   stallMs: number = CHUNK_STALL_MS,
   onAttempt: (event: CacheEvent) => void = () => {},
+  pieces?: PieceRoute,
 ): Promise<Uint8Array<ArrayBuffer>> {
+  // Small pieces are only for a file over their size that this network has already cut short (see SMALL_PIECE_BYTES).
+  const small = pieces && piecesEligible(part) ? pieces : undefined;
+  let triedPieces = false;
+  if (small?.preferred) {
+    triedPieces = true;
+    try {
+      return await fetchViaPieces(
+        part,
+        download,
+        signal,
+        transfer,
+        delays,
+        stallMs,
+        onAttempt,
+        null,
+      );
+    } catch (error) {
+      check(signal);
+      if (error instanceof GrantRefused) throw error;
+      // The file's own download below is still there to try, exactly as before.
+    }
+  }
   let first: unknown;
+  let everyCutShort = true;
+  let furthest = 0;
   for (let attempt = 0; ; attempt++) {
     const fromMirror = alternates.length > 0 && attempt % 2 === 1;
     const probe: AttemptProbe = { began: now(), received: 0 };
@@ -448,11 +473,34 @@ async function fetchVerifiedChunk(
       if (error instanceof GrantRefused) throw error; // more attempts would need more than was approved
       first ??= error; // the site's own answer is the one worth reporting
       const retrying = attempt < delays.length && (fromMirror || retryable(error));
-      observe(
-        onAttempt,
-        attemptFact(part, attempt, fromMirror, probe, failureKind(error), retrying, error),
-      );
-      if (!retrying) throw fromMirror ? first : error;
+      const failure = failureKind(error);
+      everyCutShort &&= cutShort(failure, probe, part.size);
+      furthest = Math.max(furthest, probe.received);
+      observe(onAttempt, attemptFact(part, attempt, fromMirror, probe, failure, retrying, error));
+      if (!retrying) {
+        // Every try this file had, at the site and the mirror, was cut short on its way: ask for it in small pieces.
+        if (small && everyCutShort && !triedPieces) {
+          try {
+            const bytes = await fetchViaPieces(
+              part,
+              download,
+              signal,
+              transfer,
+              delays,
+              stallMs,
+              onAttempt,
+              { failure, received: furthest },
+            );
+            small.preferred = true;
+            return bytes;
+          } catch (fallback) {
+            check(signal);
+            if (fallback instanceof GrantRefused) throw fallback;
+            // The visitor sees the file's own failure, as before; the pieces' failure is in the record.
+          }
+        }
+        throw fromMirror ? first : error;
+      }
       await pauseFor(delays[attempt]!, signal);
     }
   }
@@ -535,6 +583,276 @@ async function fetchChunkOnce(
   check(signal);
   if (digest !== part.sha256) throw new Error('Asset integrity mismatch');
   return out;
+}
+
+// ---- Small pieces (15 December 2026) --------------------------------------------------------------------------------
+// A work laptop's model downloads stopped on every try: each large file's response began (HTTP 200) and about 10 MB
+// arrived, then nothing (4 December). The likeliest cause is a security scanner on that network that lets the start of
+// a large binary through and holds or drops the rest because it cannot scan it whole. The site therefore also serves
+// every runtime file larger than SMALL_PIECE_BYTES as separate objects no larger than that, each named by its own
+// SHA-256, with the list for a file at /runtime/pieces/<file sha256>.json (hosting/next-static/pieces.py).
+//
+// The pieces are asked for only after a file's own download has failed, with every retry it already makes (the site
+// and the mirror in turn), and only when every one of those tries was cut short on its way (cutShort): a stall, a
+// deadline, or a response that began and then dropped or ended before its declared size. Never after a refusal (an
+// HTTP status), full-length bytes that fail their pin, a storage failure or a cancellation, and never for a file at or
+// under the piece size. A download that works therefore makes exactly the requests it made before.
+//
+// Every piece is checked against its listed digest, and the reassembled file against the manifest's own pin, so the
+// list cannot admit wrong bytes. The result is stored exactly as the file's own download would have stored it. Once
+// pieces have rescued a file in a cache, later large files there go to pieces first (PieceRoute.preferred), so the
+// stalls are not waited out again for every file; if that fails, the file's own download runs as before.
+export const SMALL_PIECE_BYTES = 4 * 1024 * 1024;
+const PIECE_LIST_MAX_BYTES = 16 * 1024;
+const PIECE_LIST_MAX_PIECES = 64;
+/** Whether small pieces have already rescued a file for this cache. */
+export interface PieceRoute {
+  preferred: boolean;
+}
+/** Why a file went to small pieces: how its last try ended, and the most of it any try received. */
+interface PieceStart {
+  readonly failure: string;
+  readonly received: number;
+}
+/**
+ * Whether one failed try looks cut short on its way, the pattern of something between the visitor and the site that
+ * holds or drops the rest of a large response. A stall or a deadline counts as it is; a dropped connection or a short
+ * body only once the response had begun (an offline device fails before any response). Never a full-length body.
+ */
+export function cutShort(
+  failure: string,
+  probe: { readonly received: number; readonly headersAt?: number | undefined },
+  size: number,
+): boolean {
+  if (!(probe.received < size)) return false;
+  if (failure === 'stalled' || failure === 'timeout') return true;
+  return (failure === 'network' || failure === 'integrity') && probe.headersAt !== undefined;
+}
+/** The /runtime/pieces/ directory beside a runtime file's own URL, or null for a URL outside a /runtime/ tree. */
+function piecesBase(url: string): string | null {
+  const parsed = new URL(url);
+  const at = parsed.pathname.indexOf('/runtime/');
+  return at < 0 ? null : `${parsed.origin}${parsed.pathname.slice(0, at)}/runtime/pieces/`;
+}
+export const piecesEligible = (part: Asset): boolean =>
+  part.size > SMALL_PIECE_BYTES && piecesBase(part.url) !== null;
+const pieceListError = () => new Error('The small-piece list does not match the model file');
+/** A file's piece list, checked against the file's pin: same digest and size, pieces that add up to it exactly. */
+function pieceList(value: unknown, part: Asset, base: string): Asset[] {
+  const list = value as { sha256?: unknown; size?: unknown; pieces?: unknown } | null;
+  if (
+    !list ||
+    list.sha256 !== part.sha256 ||
+    list.size !== part.size ||
+    !Array.isArray(list.pieces) ||
+    !list.pieces.length ||
+    list.pieces.length > PIECE_LIST_MAX_PIECES
+  )
+    throw pieceListError();
+  let total = 0;
+  const pieces = list.pieces.map((entry: unknown) => {
+    const piece = entry as { sha256?: unknown; size?: unknown } | null;
+    if (
+      !piece ||
+      typeof piece.sha256 !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(piece.sha256) ||
+      !Number.isSafeInteger(piece.size) ||
+      (piece.size as number) <= 0 ||
+      (piece.size as number) > SMALL_PIECE_BYTES
+    )
+      throw pieceListError();
+    total += piece.size as number;
+    return Object.freeze({
+      sha256: piece.sha256,
+      size: piece.size as number,
+      url: `${base}${piece.sha256}.bin`,
+    });
+  });
+  if (total !== part.size) throw pieceListError();
+  return pieces;
+}
+/** Reads one file's piece list from its own site (never the mirror, which does not carry pieces), with retries. */
+async function readPieceList(
+  part: Asset,
+  base: string,
+  download: Download,
+  signal: AbortSignal,
+  transfer: Transfer,
+  delays: readonly number[],
+  stallMs: number,
+): Promise<Asset[]> {
+  const listUrl = `${base}${part.sha256}.json`;
+  for (let attempt = 0; ; attempt++) {
+    // The list is small; its bytes still count against the grant like every other byte received.
+    const charge = chargeGrant(transfer.payer(), part.sha256, PIECE_LIST_MAX_BYTES);
+    const once = new AbortController();
+    const stall = stalledError();
+    const relay = () => once.abort(signal.reason || aborted());
+    if (signal.aborted) relay();
+    else signal.addEventListener('abort', relay, { once: true });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const quiet = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => once.abort(stall), stallMs);
+    };
+    try {
+      quiet();
+      const url = attempt
+        ? Object.assign(new URL(listUrl), { search: `retry=${attempt}` }).href
+        : listUrl;
+      const body = await download({ ...part, url }, once.signal);
+      if (!body) throw new Error('Asset response has no readable body');
+      const reader = body.getReader();
+      const parts: Uint8Array[] = [];
+      let at = 0;
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          check(once.signal);
+          quiet();
+          if (done) break;
+          charge.received(value.byteLength);
+          at += value.byteLength;
+          parts.push(value);
+        }
+      } catch (error) {
+        void reader.cancel(error).catch(() => {});
+        throw error;
+      } finally {
+        reader.releaseLock();
+      }
+      const text = new Uint8Array(at);
+      let offset = 0;
+      for (const piece of parts) {
+        text.set(piece, offset);
+        offset += piece.byteLength;
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(new TextDecoder().decode(text));
+      } catch {
+        throw pieceListError();
+      }
+      return pieceList(parsed, part, base);
+    } catch (error) {
+      once.abort(error);
+      check(signal);
+      const failure = once.signal.reason === stall ? stall : error;
+      if (failure instanceof GrantRefused) throw failure;
+      if (attempt >= delays.length || !retryable(failure)) throw failure;
+      await pauseFor(delays[attempt]!, signal);
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', relay);
+      charge.settle();
+    }
+  }
+}
+/**
+ * One file fetched as its small pieces, one after another, each with the usual retries at its own site; then the
+ * whole checked against the file's pin. Records why it started, every piece's tries, and how it ended (`pieces`
+ * events, and attempt events that name the file and the piece).
+ */
+async function fetchViaPieces(
+  part: Asset,
+  download: Download,
+  signal: AbortSignal,
+  transfer: Transfer,
+  delays: readonly number[],
+  stallMs: number,
+  onEvent: (event: CacheEvent) => void,
+  why: PieceStart | null,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const base = piecesBase(part.url)!;
+  const began = now();
+  let count = 0;
+  let tries = 0;
+  observe(onEvent, {
+    status: 'pieces',
+    sha256: part.sha256,
+    step: why ? 'started' : 'preferred',
+    size: part.size,
+    ...(why ? { failure: why.failure, received: why.received } : {}),
+  });
+  try {
+    const pieces = await readPieceList(part, base, download, signal, transfer, delays, stallMs);
+    count = pieces.length;
+    const out = new Uint8Array(part.size);
+    let at = 0;
+    for (const [index, piece] of pieces.entries()) {
+      const pieceBegan = now();
+      let failed = 0;
+      const bytes = await fetchVerifiedChunk(
+        piece,
+        download,
+        signal,
+        transfer,
+        delays,
+        [],
+        stallMs,
+        (event) => {
+          if (event.status === 'attempt-failed') failed++;
+          observe(onEvent, { ...event, sha256: part.sha256, piece: index });
+        },
+      );
+      tries += failed + 1;
+      if (!failed)
+        observe(onEvent, {
+          status: 'attempt-ok',
+          sha256: part.sha256,
+          piece: index,
+          attempt: 1,
+          mirror: false,
+          failure: 'ok',
+          retrying: false,
+          received: piece.size,
+          size: piece.size,
+          ms: Math.max(0, Math.round(now() - pieceBegan)),
+        });
+      out.set(bytes, at);
+      at += bytes.byteLength;
+    }
+    if (at !== part.size || (await digestHex(out, signal)) !== part.sha256)
+      throw new Error('Asset integrity mismatch');
+    check(signal);
+    observe(onEvent, {
+      status: 'pieces',
+      sha256: part.sha256,
+      step: 'recovered',
+      size: part.size,
+      pieces: count,
+      tries,
+      ms: Math.max(0, Math.round(now() - began)),
+    });
+    return out;
+  } catch (error) {
+    check(signal);
+    const status = (error as Err | null)?.status;
+    observe(onEvent, {
+      status: 'pieces',
+      sha256: part.sha256,
+      step: 'failed',
+      size: part.size,
+      failure: failureKind(error),
+      ...(count ? { pieces: count } : {}),
+      tries,
+      ms: Math.max(0, Math.round(now() - began)),
+      ...(typeof status === 'number' && status > 0 ? { httpStatus: status } : {}),
+    });
+    throw error;
+  }
+}
+/** Verified bytes as a stream in network-sized views (no copy), for the single-request path's store. */
+function streamOf(bytes: Uint8Array<ArrayBuffer>): ReadableStream<Uint8Array> {
+  let at = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (at >= bytes.byteLength) return controller.close();
+      const end = Math.min(at + PIECE_BYTES, bytes.byteLength);
+      controller.enqueue(bytes.subarray(at, end));
+      at = end;
+    },
+  });
 }
 /** Validates configured alternate origins: each an HTTPS origin, exactly. */
 function validateOrigins(origins: readonly string[]): readonly string[] {
@@ -674,6 +992,7 @@ export async function acquireUncachedBytes(
     }
   };
   const transfer: Transfer = { payer: () => grant!, priority: () => permission.priority };
+  const pieceRoute: PieceRoute = { preferred: false };
   let completed = 0;
   const download = networkDeadline(async (part, attemptSignal) => {
     const response = await fetcher(part.url, {
@@ -713,6 +1032,7 @@ export async function acquireUncachedBytes(
           alternates,
           stallMs,
           emit,
+          pieceRoute,
         );
         if (!out) {
           emit({ status: 'verified', sha256: asset.sha256, bytes: asset.size });
@@ -954,6 +1274,23 @@ export function createModelCache({
   )
     throw new TypeError('Invalid cache settings');
   const alternates = validateOrigins(alternateOrigins);
+  /** Whether small pieces have rescued a file in this cache yet (see SMALL_PIECE_BYTES). */
+  const pieceRoute: PieceRoute = { preferred: false };
+  /** A single-request file's failure that was cut short on its way, and how: `ensure` then asks for small pieces. */
+  const cutShortPlain = new WeakMap<object, PieceStart>();
+  /** Notes `error` as cut short when it is, for a single-request file small pieces could replace. */
+  const noteCutShort = (error: unknown, asset: Asset, probe: AttemptProbe, signal: AbortSignal) => {
+    const failure = failureKind(error);
+    if (
+      !signal.aborted &&
+      error !== null &&
+      typeof error === 'object' &&
+      !(error instanceof GrantRefused) &&
+      piecesEligible(asset) &&
+      cutShort(failure, probe, asset.size)
+    )
+      cutShortPlain.set(error, { failure, received: probe.received });
+  };
   /** Holds one aggregate slot for `run`; no slots configured admits at once. */
   const inSlot = async <T>(
     transfer: Transfer,
@@ -977,6 +1314,7 @@ export function createModelCache({
       alternates,
       stallMs,
       (event) => emit(event),
+      pieceRoute,
     );
   const pending = new Map<string, Pending>();
   const queue: Task[] = [];
@@ -1281,7 +1619,33 @@ export function createModelCache({
       signal.addEventListener('abort', task.cancel, { once: true });
       pump();
     });
+  // A single-request file whose one request was cut short on its way is asked for again as small pieces, stored
+  // exactly as its own download would have been (see SMALL_PIECE_BYTES). Its own failure is what the caller sees if the
+  // pieces fail too.
   async function ensure(asset: Asset, signal: AbortSignal, transfer: Transfer): Promise<void> {
+    try {
+      return await ensureOnce(asset, signal, transfer, null);
+    } catch (error) {
+      const why =
+        error !== null && typeof error === 'object' ? cutShortPlain.get(error) : undefined;
+      if (!why) throw error;
+      try {
+        await ensureOnce(asset, signal, transfer, why);
+      } catch (fallback) {
+        check(signal);
+        if (fallback instanceof GrantRefused || fallback instanceof CacheQuotaExceeded)
+          throw fallback;
+        throw error;
+      }
+      pieceRoute.preferred = true;
+    }
+  }
+  async function ensureOnce(
+    asset: Asset,
+    signal: AbortSignal,
+    transfer: Transfer,
+    via: PieceStart | null,
+  ): Promise<void> {
     check(signal);
     await discoverLegacyShard(asset);
     check(signal);
@@ -1300,16 +1664,47 @@ export function createModelCache({
       // enforced where it is consumed: open() verifies once per asset identity (see below).
       emit({ status: 'retained', sha256: asset.sha256, bytes: asset.size });
       return;
-    } else emit({ status: 'missing', sha256: asset.sha256 }); // Missing alone does not prove eviction.
+    } else if (!via) emit({ status: 'missing', sha256: asset.sha256 }); // Missing alone does not prove eviction.
     check(signal);
-    emit({ status: 'downloading', sha256: asset.sha256 });
+    if (!via) emit({ status: 'downloading', sha256: asset.sha256 }); // a piece rescue continues that download
     /** Slots held by this asset's chunks still in memory; all are let go when the asset settles. */
     const held = new Set<() => void>();
     const letGo = (release: () => void) => {
       held.delete(release);
       release();
     };
-    let body: ReadableStream<Uint8Array> | null;
+    // A single request that goes quiet is waited out to the network deadline as it always was. Meanwhile, every
+    // `stallMs` of silence (up to that deadline) is told to observers as 'quiet', with how far the file got: the page
+    // otherwise sees no message for that long and gives the whole job up before the deadline can end the request,
+    // and with it the small pieces that may follow (15 December 2026). No request changes.
+    let quietTimer: ReturnType<typeof setTimeout> | undefined;
+    let quietLeft = 0;
+    let quietProbe: AttemptProbe | undefined;
+    const quietTick = () => {
+      if (!quietProbe || quietLeft-- <= 0) return;
+      emit({
+        status: 'quiet',
+        sha256: asset.sha256,
+        received: quietProbe.received,
+        size: asset.size,
+      });
+      quietTimer = setTimeout(quietTick, stallMs);
+    };
+    const startQuiet = (probe: AttemptProbe) => {
+      quietProbe = probe;
+      heardFrom();
+    };
+    function heardFrom() {
+      if (!quietProbe) return;
+      clearTimeout(quietTimer);
+      quietLeft = Math.max(0, Math.floor(timeoutMs / stallMs) - 1);
+      quietTimer = setTimeout(quietTick, stallMs);
+    }
+    const stopQuiet = () => {
+      quietProbe = undefined;
+      clearTimeout(quietTimer);
+    };
+    let body: ReadableStream<Uint8Array> | null = null;
     let settlePlain: (() => void) | undefined;
     let plainProbe: AttemptProbe | undefined;
     const chunks = asset.chunks;
@@ -1434,22 +1829,53 @@ export function createModelCache({
       // One unchunked asset streams into the store under one slot and one charge for its whole size.
       const slot = slots ? await slots.take(transfer.priority(), signal) : () => {};
       held.add(slot);
-      let charge: ReturnType<typeof chargeGrant> | undefined;
-      plainProbe = { began: now(), received: 0 };
-      try {
-        charge = chargeGrant(transfer.payer(), asset.sha256, asset.size);
-        body = charged(await fetchBody(asset, signal), charge);
-        plainProbe.headersAt = now();
-      } catch (error) {
-        charge?.settle();
-        letGo(slot); // a refused grant gives its slot back at once
-        // A single-request asset (over the shard size, unchunked) has no retry: its one attempt is the record.
-        if (!(error instanceof GrantRefused) && !signal.aborted)
-          emit(attemptFact(asset, 0, false, plainProbe, failureKind(error), false, error));
-        throw error;
+      // Small pieces instead of the one request: after that request was cut short (via), or once pieces have already
+      // rescued a file in this cache. The pieces' bytes are charged piece by piece; the store below is unchanged.
+      if (via || (pieceRoute.preferred && piecesEligible(asset))) {
+        try {
+          body = streamOf(
+            await fetchViaPieces(
+              asset,
+              fetchBody,
+              signal,
+              transfer,
+              retryDelaysMs,
+              stallMs,
+              emit,
+              via,
+            ),
+          );
+        } catch (error) {
+          check(signal);
+          if (via || error instanceof GrantRefused) {
+            letGo(slot);
+            throw error;
+          }
+          body = null; // the file's own request below, exactly as before
+        }
       }
-      const settle = charge;
-      settlePlain = () => settle.settle();
+      if (!body) {
+        let charge: ReturnType<typeof chargeGrant> | undefined;
+        plainProbe = { began: now(), received: 0 };
+        if (piecesEligible(asset)) startQuiet(plainProbe);
+        try {
+          charge = chargeGrant(transfer.payer(), asset.sha256, asset.size);
+          body = charged(await fetchBody(asset, signal), charge);
+          plainProbe.headersAt = now();
+        } catch (error) {
+          stopQuiet();
+          charge?.settle();
+          letGo(slot); // a refused grant gives its slot back at once
+          // A single-request asset (over the shard size, unchunked) has no retry: its one attempt is the record.
+          if (!(error instanceof GrantRefused) && !signal.aborted) {
+            emit(attemptFact(asset, 0, false, plainProbe, failureKind(error), false, error));
+            noteCutShort(error, asset, plainProbe, signal);
+          }
+          throw error;
+        }
+        const settle = charge;
+        settlePlain = () => settle.settle();
+      }
     }
     let streamFailure: unknown;
     const probe = plainProbe;
@@ -1457,6 +1883,7 @@ export function createModelCache({
       verifiedStream(
         counted(body!, asset, emit, (seen) => {
           if (probe) probe.received = seen;
+          heardFrom();
         }),
         asset,
         signal,
@@ -1489,10 +1916,13 @@ export function createModelCache({
         sha256: asset.sha256,
       });
       // How far the one request for a large unchunked file got before the network (or the store) gave up.
-      if (probe && streamFailure !== undefined && !signal.aborted)
+      if (probe && streamFailure !== undefined && !signal.aborted) {
         emit(attemptFact(asset, 0, false, probe, failureKind(streamFailure), false, streamFailure));
+        if (!quota) noteCutShort(failure, asset, probe, signal);
+      }
       throw quota ? new CacheQuotaExceeded(asset.size, failure) : failure;
     } finally {
+      stopQuiet();
       for (const release of held) letGo(release); // deleting the visited entry is safe
       settlePlain?.();
     }
