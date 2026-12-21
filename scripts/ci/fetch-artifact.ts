@@ -396,24 +396,46 @@ export async function fetchArtifact(
   const zipPath = `${out}.zip`;
   const bytes = zip.bytes;
   writeFileSync(zipPath, bytes);
+  const diag = (r: { stderr?: string | null; error?: Error; status: number | null }) =>
+    (r.stderr || r.error?.message || String(r.status)).trim();
   const u = spawnSync('unzip', ['-q', '-o', zipPath, '-d', out], { encoding: 'utf8' });
-  // windows-latest has no unzip; its bundled bsdtar (tar.exe) extracts ZIP archives. Only a missing
-  // unzip falls back: a real unzip failure stays a named DownloadFailed with its own message.
-  if ((u.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
-    const t = spawnSync('tar', ['-xf', zipPath, '-C', out], { encoding: 'utf8' });
-    if (t.error || t.status !== 0) {
+  if (u.status !== 0) {
+    // windows-latest has no unzip. Its System32 bsdtar (tar.exe) extracts ZIP archives; if a Git/GNU
+    // tar earlier on PATH were used instead, fall back to PowerShell's Expand-Archive. Only a missing
+    // unzip falls back: a real unzip failure stays a named DownloadFailed with its own message.
+    if ((u.error as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT') {
       rmSync(zipPath, { force: true });
-      throw new LookupError(
-        'DownloadFailed',
-        `unzip unavailable; tar: ${(t.stderr || t.error?.message || String(t.status)).trim()}`,
-      );
+      throw new LookupError('DownloadFailed', `unzip: ${diag(u)}`);
     }
-  } else if (u.status !== 0) {
-    rmSync(zipPath, { force: true });
-    throw new LookupError(
-      'DownloadFailed',
-      `unzip: ${(u.stderr || u.error?.message || String(u.status)).trim()}`,
-    );
+    const tarExe =
+      process.platform === 'win32'
+        ? `${process.env['SystemRoot'] ?? 'C:\\Windows'}\\System32\\tar.exe`
+        : 'tar';
+    const t = spawnSync(tarExe, ['-xf', zipPath, '-C', out], { encoding: 'utf8' });
+    if (t.error || t.status !== 0) {
+      if (process.platform !== 'win32') {
+        rmSync(zipPath, { force: true });
+        throw new LookupError('DownloadFailed', `unzip unavailable; tar: ${diag(t)}`);
+      }
+      const quote = (value: string) => value.replace(/'/g, "''");
+      const ps = spawnSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          `Expand-Archive -LiteralPath '${quote(zipPath)}' -DestinationPath '${quote(out)}' -Force`,
+        ],
+        { encoding: 'utf8' },
+      );
+      if (ps.error || ps.status !== 0) {
+        rmSync(zipPath, { force: true });
+        throw new LookupError(
+          'DownloadFailed',
+          `unzip unavailable; tar: ${diag(t)}; powershell: ${diag(ps)}`,
+        );
+      }
+    }
   }
   rmSync(zipPath, { force: true });
   const { digest, files: count } = verifyUnpacked(out, i.commit);
