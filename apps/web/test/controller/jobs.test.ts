@@ -113,6 +113,29 @@ test('report/route events remain global, with normal progress retaining its acti
     busy,
   )!.state;
   assert.equal(face.ActiveFace, 'face-2');
+  // The photo encoder's bytes inside the job that asked for them are that job's status, not a global prefetch line.
+  const photo = reduce(
+    msg('Progressed', {
+      jobId: 2,
+      stage: 'photo-acquisition',
+      text: 'Getting the photo encoder ready… 40 MB of 100 MB',
+      fraction: 0.4,
+    }),
+    busy,
+  )!.state;
+  assert.equal(photo.Status, 'Getting the photo encoder ready… 40 MB of 100 MB');
+  assert.equal(photo.Fraction, 0.4);
+  assert.equal(photo.Preparing, '');
+  const prefetch = reduce(
+    msg('Progressed', {
+      jobId: 0,
+      stage: 'photo-acquisition',
+      text: 'Getting the photo encoder ready…',
+      fraction: 0,
+    }),
+    { ...state, Busy: false },
+  )!.state;
+  assert.equal(prefetch.Preparing, 'Getting the photo encoder ready…');
 });
 test('arrival restoration after an edit of the initial face is ignored', () => {
   const edited = reduce(msg('Edit', 'face-1', 'changed'), state)!.state;

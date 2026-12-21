@@ -17,6 +17,7 @@ import {
   createApprovalGenerations,
   mergeGrants,
   resolveDiscoveredGrants,
+  streamedEncoderAllowance,
   widenWithin,
 } from '../Next/browser/bridge-grant.mjs';
 import { CHUNK_RETRY_DELAYS_MS } from '../Next/Assets/model-cache.mjs';
@@ -44,11 +45,21 @@ const cacheOf = (present: readonly string[] = [], descriptor: unknown = null) =>
 const sum = (xs: readonly { bytes: number }[]) => xs.reduce((n, a) => n + a.bytes, 0);
 const cpu = routeAssets(manifest, 'cpu', 'ort') as Asset[];
 const stream = manifest['encoderStream'] as Asset;
+const encoderSize = (manifest['encoder'] as Asset).size;
+const streamAllowance = streamedEncoderAllowance as (bytes: number) => number;
+const framingMargin = streamAllowance(encoderSize) - encoderSize;
 // A descriptor digest outside the checked-in receipt keeps the fallback allowance path under test:
-// its shards stay unknown until the verified descriptor bytes are read.
+// its shards stay unknown until the verified descriptor bytes are read. Its advertised encoder is
+// ten megabytes smaller than the pinned descriptor's files so the margin still falls short.
 const UNPINNED_SHA = 'f'.repeat(64);
-const unpinnedManifest = { ...manifest, encoderStream: { ...stream, sha256: UNPINNED_SHA } };
-const unpinnedStream = unpinnedManifest.encoderStream as Asset;
+const underestimatedManifest = {
+  ...manifest,
+  encoder: { ...(manifest['encoder'] as Asset), size: encoderSize - 10_000_000 },
+  encoderStream: { ...stream, sha256: UNPINNED_SHA },
+};
+const unpinnedStream = underestimatedManifest.encoderStream as Asset;
+const unpinnedEncoderSize = (underestimatedManifest['encoder'] as Asset).size;
+const unpinnedAllowance = streamAllowance(unpinnedEncoderSize);
 const descriptorBytes = readFileSync(
   new URL(
     '../../../../import/runtime-manifests/encoder-stream/417811d879ac9ef5a8714f38a453571d86e7168047e3d22b7d809b74905bf468/manifest.json',
@@ -102,30 +113,34 @@ test('approving the route covers exactly this route’s assets, with the retry a
   );
 });
 
-test('an unpinned photo descriptor is admitted against the advertised bytes, never beyond', async () => {
+test('approving a photo before its descriptor is read admits shards against the advertised bytes plus their container margin, never beyond', async () => {
   const { approved } = await appGrants({
-    manifest: unpinnedManifest,
+    manifest: underestimatedManifest,
     manifestSha256: SHA,
     route: 'cpu',
     approved: new Set(['photo']),
     cache: cacheOf(),
   });
-  const encoderSize = (manifest['encoder'] as Asset).size;
+  assert.equal(unpinnedAllowance, streamAllowance(unpinnedEncoderSize));
+  assert.ok(
+    framingMargin > 21_295_600,
+    'the streamed-bundle margin covers the pinned descriptor’s runtime and canaries',
+  );
   assert.deepEqual(approved!.allowances, [
-    { via: unpinnedStream.sha256, bytes: encoderSize, priority: 'foreground-required' },
+    { via: unpinnedStream.sha256, bytes: unpinnedAllowance, priority: 'foreground-required' },
   ]);
   assert.ok(
     chooseGrant({ approved, local: null }, unpinnedStream),
     'the descriptor itself is approved',
   );
-  assert.equal(approved!.remainingBytes, (sum(approved!.assets) + encoderSize) * retries);
+  assert.equal(approved!.remainingBytes, (sum(approved!.assets) + unpinnedAllowance) * retries);
   const shard = (c: string, size: number): Asset => ({
     sha256: c.repeat(64),
     size,
     url: `https://next.facemorph.me/runtime/${c}`,
   });
   const descriptor = {
-    steps: [shard('a', encoderSize - 1000), shard('b', 600), shard('c', 600)],
+    steps: [shard('a', unpinnedAllowance - 1000), shard('b', 600), shard('c', 600)],
   };
   // Spend part of the grant first: widening must keep what is left, not start a new budget.
   const charge = chargeGrant(approved!, unpinnedStream.sha256, unpinnedStream.size);
@@ -221,9 +236,10 @@ test('posting the same grants again keeps their ledgers; a new approval replaces
 
 test('descriptor discovery cannot inflate a frozen approval; only a new decision admits the exact larger set', async () => {
   const approvals = createApprovalGenerations();
-  const encoderSize = (manifest['encoder'] as Asset).size;
   const oversized = {
-    shards: [{ sha256: 'a'.repeat(64), size: encoderSize + 1, url: '/extra-shard' }],
+    shards: [
+      { sha256: 'a'.repeat(64), size: streamAllowance(encoderSize) + 1, url: '/extra-shard' },
+    ],
   };
   const options = { manifest, manifestSha256: SHA, approved: new Set(['photo']), cache: cacheOf() };
   approvals.approve('photo');
@@ -332,7 +348,7 @@ test('actual inputs preflights only a new photo, preserving synthesis and cached
   const approvals = createApprovalGenerations();
   approvals.approve('photo');
   const { grants } = await approvals.snapshot({
-    manifest: unpinnedManifest,
+    manifest: underestimatedManifest,
     manifestSha256: SHA,
     cache: cacheOf(),
   });
@@ -422,9 +438,83 @@ test('actual inputs preflights only a new photo, preserving synthesis and cached
   }
 });
 
+test('actual inputs encode a new photo on the first pass under the real pinned descriptor, with no second decision', async () => {
+  const approvals = createApprovalGenerations();
+  approvals.approve('photo');
+  const { id, grants } = await approvals.snapshot({
+    manifest,
+    manifestSha256: SHA,
+    cache: cacheOf(),
+  });
+  const source = readFileSync(new URL('../Next/product-bridge.mjs', import.meta.url), 'utf8');
+  const entry = source.slice(
+    source.indexOf('async function inputs('),
+    source.indexOf('async function commit('),
+  );
+  const reuse = source.slice(
+    source.indexOf('function sameSource('),
+    source.indexOf('function superseded('),
+  );
+  const file = new Blob(['photo']);
+  const item = { id: 'face-1', mode: 'photo', value: '32', file };
+  const result = {
+    latent: { space: 'w-plus', shape: [1, 1], values: new Float32Array([1]) },
+    provenance: {
+      bundleVersion: 'test',
+      manifestSha256: SHA,
+      modelSha256: manifest['modelSourceSha256'],
+      noiseSha256: manifest['noiseSha256'],
+    },
+    source: { mode: 'photo', value: item.value, file },
+  };
+  let strictCalls = 0,
+    encoded = 0,
+    committed = 0;
+  const context = vm.createContext({
+    Blob,
+    Float32Array,
+    Array,
+    Map,
+    faces: new Map(),
+    engine: async () => ({
+      encodePhoto: async () => {
+        encoded++;
+        return result;
+      },
+    }),
+    checked() {},
+    progress() {},
+    revisionOf: () => 1,
+    active: { signal: new AbortController().signal },
+    jobCounts: {},
+    pushGrants: async (options: { strict?: boolean }) => {
+      assert.equal(options.strict, true);
+      strictCalls++;
+      return resolveDiscoveredGrants(grants, stream.sha256, pinnedDescriptor, {
+        has: async () =>
+          assert.fail('the approved scope covers every pinned shard without cached bytes'),
+      });
+    },
+    canonicalProject: (project: unknown) => project,
+    GEOMETRY_VERSION: 'test',
+    rememberLast: undefined,
+    commit: async (next: Map<string, unknown>) => {
+      assert.ok(next.has(item.id));
+      committed++;
+    },
+  });
+  const run = vm.runInContext(`${reuse}\n${entry}\ninputs`, context) as (
+    request: object,
+    revisions: Map<string, number>,
+  ) => Promise<unknown>;
+  await run({ inputs: [item] }, new Map([[item.id, 1]]));
+  assert.deepEqual([strictCalls, encoded, committed], [1, 1, 1]);
+  assert.equal(approvals.current(id), true, 'the original approval stands, so no prompt returns');
+});
+
 test('an explicit revised decision admits an unpinned descriptor asset set without another cache or approval change', async () => {
   const approvals = createApprovalGenerations();
-  const options = { manifest: unpinnedManifest, manifestSha256: SHA, cache: cacheOf() };
+  const options = { manifest: underestimatedManifest, manifestSha256: SHA, cache: cacheOf() };
   approvals.approve('photo');
   const first = await approvals.snapshot(options);
   await assert.rejects(
@@ -455,7 +545,7 @@ test('verified cached descriptor overage is local-only and never renews or spend
   const approvals = createApprovalGenerations();
   approvals.approve('photo');
   const { id, grants } = await approvals.snapshot({
-    manifest: unpinnedManifest,
+    manifest: underestimatedManifest,
     manifestSha256: SHA,
     cache: cacheOf(),
   });
@@ -493,7 +583,7 @@ test('verified cached descriptor overage is local-only and never renews or spend
 
 test('descriptor preflight carries spent bytes through widening and requires exact digest and size coverage', async () => {
   const { approved } = await appGrants({
-    manifest: unpinnedManifest,
+    manifest: underestimatedManifest,
     manifestSha256: SHA,
     approved: new Set(['photo']),
     cache: cacheOf(),
@@ -548,7 +638,7 @@ test('descriptor preflight carries spent bytes through widening and requires exa
 test('reposting an approval retains its widened ledger; explicit identical reapproval renews it', async () => {
   const approvals = createApprovalGenerations();
   const options = {
-    manifest: unpinnedManifest,
+    manifest: underestimatedManifest,
     manifestSha256: SHA,
     approved: new Set(['photo']),
     cache: cacheOf(),
@@ -568,10 +658,7 @@ test('reposting an approval retains its widened ledger; explicit identical reapp
     'same approval retains discovered assets and spent bytes',
   );
   assert.equal(grantRemaining(reposted.approved), left);
-  assert.equal(
-    reposted.approved.allowances[0].bytes,
-    (manifest['encoder'] as Asset).size - shard.size,
-  );
+  assert.equal(reposted.approved.allowances[0].bytes, unpinnedAllowance - shard.size);
   assert.ok(chooseGrant(reposted, shard));
   approvals.approve('photo');
   const { grants: renewed } = await approvals.snapshot(options);
@@ -612,13 +699,13 @@ test('an unrelated route approval never renews or expands an earlier photo appro
     shards: [
       {
         sha256: 'a'.repeat(64),
-        size: (manifest['encoder'] as Asset).size + 1,
+        size: unpinnedAllowance + 1,
         url: '/extra-shard',
       },
     ],
   };
   const options = {
-    manifest: unpinnedManifest,
+    manifest: underestimatedManifest,
     manifestSha256: SHA,
     route: 'cpu',
     cache: cacheOf(),
@@ -675,14 +762,13 @@ test('the actual worker preflights the complete encoder scope before downloading
   const approvals = createApprovalGenerations();
   approvals.approve('photo');
   const { grants } = await approvals.snapshot({
-    manifest: unpinnedManifest,
+    manifest: underestimatedManifest,
     manifestSha256: SHA,
     cache: cacheOf(),
   });
-  const encoderSize = (manifest['encoder'] as Asset).size;
   const descriptor = {
     steps: [
-      { sha256: 'a'.repeat(64), size: encoderSize - 1, url: '/first-shard' },
+      { sha256: 'a'.repeat(64), size: unpinnedAllowance - 1, url: '/first-shard' },
       { sha256: 'b'.repeat(64), size: 2, url: '/over-budget-shard' },
     ],
   };
@@ -698,7 +784,7 @@ test('the actual worker preflights the complete encoder scope before downloading
   const fetched: string[] = [];
   const context = vm.createContext({
     onPageSite,
-    manifest: unpinnedManifest,
+    manifest: underestimatedManifest,
     grants,
     chooseGrant,
     widenWithin,
@@ -830,7 +916,7 @@ test('actual grant posting freezes photo authority without fetching an unpinned 
   const context = vm.createContext({
     onPageSite,
     engine: async () => ({
-      plan: async () => ({ manifest: unpinnedManifest, route: 'cpu', engine: 'ort' }),
+      plan: async () => ({ manifest: underestimatedManifest, route: 'cpu', engine: 'ort' }),
       setGrants: () => {
         posts++;
       },

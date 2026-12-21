@@ -115,7 +115,11 @@ export function createBrowserRuntime({manifest: suppliedManifest=/** @type {unkn
  }if(data.type==='frame'){
  if(data.rgba){const owner=worker;Promise.resolve().then(()=>task.onFrame?.(data.index,data.blob,data.rgba)).then(()=>owner.postMessage({id:data.id,type:'raw-frame-ack',index:data.index})).catch(error=>stop(error));}
  else task.onFrame?.(data.index,data.blob);return;
-}if(data.type==='progress'){if(data.stage==='synthesis-complete'){synthesisRuns++;if(synthesisRuns>1&&['generate','synthesize'].includes(task.operation)&&Number.isFinite(data.elapsedMs)&&data.elapsedMs>0)task.synthesisMs=data.elapsedMs;}emit(data,task.progress);return;}clearTimeout(task.timer);pending.delete(data.id);unmark();if(data.type==='error'){const refused=data.error.name==='GrantRefused';if(task.operation==='encode-aligned'&&!refused){encoderValidatedSha256=undefined;forgetEncoder();}
+}if(data.type==='progress'){if(data.stage==='synthesis-complete'){synthesisRuns++;if(synthesisRuns>1&&['generate','synthesize'].includes(task.operation)&&Number.isFinite(data.elapsedMs)&&data.elapsedMs>0)task.synthesisMs=data.elapsedMs;}
+ // The bytes an encoding photo fetches are its encoder, not the face model: the worker's one acquisition budget
+ // says asset-acquisition for everything, so name the photo encoder here. Without this the status line announced
+ // "Downloading model files…" in the middle of "Encoding your photo…" (operator, 21 December 2026).
+ emit(task.operation==='encode-aligned'&&data.stage==='asset-acquisition'?{...data,stage:'photo-acquisition'}:data,task.progress);return;}clearTimeout(task.timer);pending.delete(data.id);unmark();if(data.type==='error'){const refused=data.error.name==='GrantRefused';if(task.operation==='encode-aligned'&&!refused){encoderValidatedSha256=undefined;forgetEncoder();}
  // A file the person has not approved is a decision to ask for, not a broken route or encoder (fm-qrfz).
  if(!refused){validated=false;failRoute(route);}const error=Object.assign(Error(data.error.message),{name:data.error.name,failedOperation:task.operation,correctnessFailure:data.error.correctnessFailure===true});const admitted=validated;stop(error);if(refused)validated=admitted;task.reject(error);}else{if(task.synthesisMs!==undefined)remember(route,task.synthesisMs);task.resolve(data.result);}};worker.onerror=event=>{
   // A worker that dies at startup is not a verdict on a route: the operator's phone burned
