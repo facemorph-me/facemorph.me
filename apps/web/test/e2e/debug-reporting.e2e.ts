@@ -200,7 +200,9 @@ const FIRST_PAINT = `(() => {
 
 test(
   'a saved On, Off and No thanks each restore with no intermediate false state',
-  { timeout: 300_000 },
+  // Six first-paint screenshot series with reloads: 88 s quiet on eris, past the old 300 s bound under the full
+  // qualify run's load (21 December 2026), which then leaked its control server port into every later test here.
+  { timeout: 600_000 },
   async (t) => {
     if (!runtimeOrSkip(t)) return;
     await withSite(async (browser) => {

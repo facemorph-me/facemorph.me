@@ -397,9 +397,25 @@ export async function fetchArtifact(
   const bytes = zip.bytes;
   writeFileSync(zipPath, bytes);
   const u = spawnSync('unzip', ['-q', '-o', zipPath, '-d', out], { encoding: 'utf8' });
+  // windows-latest has no unzip; its bundled bsdtar (tar.exe) extracts ZIP archives. Only a missing
+  // unzip falls back: a real unzip failure stays a named DownloadFailed with its own message.
+  if ((u.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
+    const t = spawnSync('tar', ['-xf', zipPath, '-C', out], { encoding: 'utf8' });
+    if (t.error || t.status !== 0) {
+      rmSync(zipPath, { force: true });
+      throw new LookupError(
+        'DownloadFailed',
+        `unzip unavailable; tar: ${(t.stderr || t.error?.message || String(t.status)).trim()}`,
+      );
+    }
+  } else if (u.status !== 0) {
+    rmSync(zipPath, { force: true });
+    throw new LookupError(
+      'DownloadFailed',
+      `unzip: ${(u.stderr || u.error?.message || String(u.status)).trim()}`,
+    );
+  }
   rmSync(zipPath, { force: true });
-  if (u.status !== 0)
-    throw new LookupError('DownloadFailed', `unzip: ${u.stderr.trim() || u.status}`);
   const { digest, files: count } = verifyUnpacked(out, i.commit);
   return {
     artifactDir: join(realpathSync(out), 'deploy-next'),

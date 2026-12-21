@@ -2131,6 +2131,13 @@ test(
           if (await accept.isVisible()) {
             decisions.push(await page.locator('.next-download-dialog').innerText());
             await operate(accept).catch(() => {}); // it may close as the next step opens
+            // Let the approved explicit download settle (Ready, or not-kept in this private window)
+            // before confirming the crop: the face job must see the not-kept state so its completed
+            // status names it, rather than racing the background pump (which only produced a toast).
+            await page
+              .locator('.next-model-toast')
+              .filter({ hasText: /can't keep|Ready\.|download stopped|paused/i })
+              .waitFor({ timeout: 600_000 });
           } else if ((await ok.isVisible()) && (await ok.isEnabled()))
             await operate(ok).catch(() => {});
           const error = await page

@@ -1358,7 +1358,9 @@ test(
           const from = blendRequests(await trace(page)).length;
           const last = page.locator('.next-blend-slot').last().locator('input[type=range]');
           assert.equal(await drag(page, last, 0.2, 0.6, touch), 0, 'no blend during the drag');
-          await waitBlend(page);
+          // A second release at 100 slots is another full synthesis on the CPU route (the first wait allows 50 min):
+          // under the full qualify run's load the default 10 min was not enough (21 December 2026).
+          await waitBlend(page, 3_000_000);
           const after = blendRequests(await trace(page));
           assert.equal(after.length - from, 1, '100 slots: exactly one blend per release');
           assert.ok(computed(await trace(page), after.at(-1)!));

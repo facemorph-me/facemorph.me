@@ -509,7 +509,7 @@ export async function execute(request,compute){
  jobCounts.facesDone=0;jobCounts.facesTotal=request.action==='face'?1:request.inputs.length;jobCounts.framesDone=0;jobCounts.framesTotal=0;jobCounts.videoFramesDone=0;jobCounts.videoFramesTotal=0;
  analytics.jobStarted({action:request.action,provider:request.provider||'auto',warm:downloads.routeReady,target:request.target||'morph'});
  fetchBegan=true;if(arrivalModels)analytics.modelArrival?.(arrivalModels);
- let computeService;
+ let computeService,failed=false;
  try{
   computeService=await engine();computeService.setComputeAdmission?.(compute);
   // Grants follow the route admission just chose, so a job acquires only for the route it runs (fm-qrfz).
@@ -601,11 +601,17 @@ export async function execute(request,compute){
   }
   rememberView(request);retainSession();
   diagnostics.finish('completed');return snapshot();
- }catch(error){diagnostics.finish(error?.name==='AbortError'?'cancelled':'failed',error,{stage:lastStage});if(error?.name==='AbortError')return snapshot('Cancelled. Your completed faces are still available.');if(error.alignmentStats)analytics.operationResult?.('selection',error.alignmentStats.faceCount>1?'shown':'failed',undefined,{face_count:error.alignmentStats.faceCount===0?'zero':error.alignmentStats.faceCount===1?'one':error.alignmentStats.faceCount>1?'multiple':undefined});return {...snapshot(''),errorMessage:String(error?.message||'Generation failed. Your completed results are still available.'),refusal:error?.name==='AdmissionRefused'?{reasonKey:error.reasonKey,text:error.message,helpAnchor:error.helpAnchor}:undefined,cropFace:request.target&&request.inputs?.find(item=>item.id===request.target)?.file instanceof Blob&&error?.faceDetection===true?request.target:null};}
+ }catch(error){failed=true;diagnostics.finish(error?.name==='AbortError'?'cancelled':'failed',error,{stage:lastStage});if(error?.name==='AbortError')return snapshot('Cancelled. Your completed faces are still available.');if(error.alignmentStats)analytics.operationResult?.('selection',error.alignmentStats.faceCount>1?'shown':'failed',undefined,{face_count:error.alignmentStats.faceCount===0?'zero':error.alignmentStats.faceCount===1?'one':error.alignmentStats.faceCount>1?'multiple':undefined});return {...snapshot(''),errorMessage:String(error?.message||'Generation failed. Your completed results are still available.'),refusal:error?.name==='AdmissionRefused'?{reasonKey:error.reasonKey,text:error.message,helpAnchor:error.helpAnchor}:undefined,cropFace:request.target&&request.inputs?.find(item=>item.id===request.target)?.file instanceof Blob&&error?.faceDetection===true?request.target:null};}
  finally{morphInputs=null;computeService?.setComputeAdmission?.(undefined);writer?.dispose();writer=null;active=null;
-  // Re-measure before the job settles: a freshly downloaded route or encoder is ready the moment the
-  // result is, so the next consent (Create morph right after a first face) counts only what is still missing.
-  if(wanted.size)void pumpDownloads();else if(!downloads.routeReady||!downloads.photoReady)await refreshInventory();}
+  // A successful job that leaves the route unmeasured (the first cold face) waits for that one measurement before
+  // settling, so the next consent counts only what is still missing. Failures and cancellations re-measure in the
+  // background: the error reducer needs their DownloadsChanged after it opens KeptPending, and cancelled blends
+  // must not hold the next blend behind a cache scan.
+  if(wanted.size)void pumpDownloads();
+  else if(!downloads.routeReady||!downloads.photoReady){
+   if(!failed&&!downloads.routeReady)await refreshInventory();
+   else void refreshInventory();
+  }}
 }
 export function cancel(){active?.abort();writer?.dispose();runtime?.cancel();}
 const kindOf=id=>id==='video'?'video':'image';

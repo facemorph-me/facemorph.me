@@ -127,10 +127,20 @@ async function virtualEnds(page: Page, count: number, engine: string, touch: boo
         await page.waitForTimeout(100);
         continue;
       }
-      assert.ok(
-        (await press(page, page.getByRole('button', { name: 'Next faces' }), { touch })).inside,
-        'the visible strip navigation responds to touch',
-      );
+      const next = page.getByRole('button', { name: 'Next faces' });
+      try {
+        assert.ok(
+          (await press(page, next, { touch })).inside,
+          'the visible strip navigation responds to touch',
+        );
+      } catch (error) {
+        // WebKit can disable Next as the strip reaches its end between the enabled check and the press's
+        // elementFromPoint: MUI then drops its pointer events and the cue bar is what the point hits. That is
+        // the same tail wait as the disabled branch above, not a missed control.
+        if (!(await next.isDisabled())) throw error;
+        await page.waitForTimeout(100);
+        continue;
+      }
     } else {
       await page.mouse.move(box.x + box.width / 2, y);
       await page.mouse.wheel(100000, 0);
