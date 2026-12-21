@@ -342,12 +342,14 @@ export function photo(message: Msg, state: State, facts: PhotoFacts = {}): Trans
       return schedule(next.state, next.effects);
     }
     case 'PhotoError': {
+      // A photo-entry notice (for example, pasted clipboard content that is not an image) is a refusal
+      // owned by the error area, never a report ask: it must not raise the failure toast (flow R45).
       return dequeue({
         ...state,
         Error: message.args[0],
         Stage: state.Stage === 'cropping' ? 'idle' : state.Stage,
         Status: '',
-        FailureToast: !state.Debug,
+        FailureToast: false,
         LastRun: null,
       });
     }

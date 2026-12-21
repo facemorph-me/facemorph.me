@@ -486,7 +486,14 @@ for (const kind of ['chromium', 'firefox'] as const)
   );
 
 const CHROME = process.env['CHROMIUM_PATH'] ?? 'google-chrome';
-const GPU_ARGS = ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist'];
+// Vulkan compositing is what exposes eris's hardware NVIDIA adapter to Chrome 156; without it
+// requestAdapter() answers the SwiftShader software fallback and the cell is untested (20 December 2026).
+const GPU_ARGS = [
+  '--enable-unsafe-webgpu',
+  '--enable-features=Vulkan,WebGPU',
+  '--use-angle=vulkan',
+  '--ignore-gpu-blocklist',
+];
 
 for (const scope of ['ort', 'direct'] as const)
   test(

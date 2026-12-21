@@ -1092,7 +1092,7 @@ test(
       // Beyond the app's own 64: session records made of this app's real stored faces, repeated. Restore is
       // bounded by bytes, not by count: 150 faces and the most faces that fit MAX_SESSION_BYTES restore in full;
       // one face more than fits is refused whole, never partly.
-      const plant = (n: number | 'fit') =>
+      const plant = (n: number | 'fit' | 'over') =>
         page.evaluate(async (n) => {
           const db = await new Promise<IDBDatabase>((r) => {
             const q = indexedDB.open('checkface-originals-v1');
@@ -1109,11 +1109,14 @@ test(
           const bound = 32 * 1024 * 1024;
           const faces: { id: string; result: { blob: Blob } }[] = [];
           let bytes = 0;
-          for (let i = 0; n === 'fit' ? true : i < n; i++) {
+          for (let i = 0; n === 'fit' || n === 'over' ? true : i < n; i++) {
             const face = record.faces[i % record.faces.length]!;
             if (n === 'fit' && bytes + face.result.blob.size > bound) break;
             bytes += face.result.blob.size;
             faces.push({ ...face, id: `face-${i}` });
+            // The record's order can change when the page restores and resaves it, so fill to the
+            // bound first and then add the one face that crosses it rather than assuming face zero does.
+            if (n === 'over' && bytes > bound) break;
           }
           await new Promise<void>((r) => {
             const q = store().put(
@@ -1160,9 +1163,10 @@ test(
         'every face under the bound restores',
       );
       await shots(`at-bound-${fit.faces}`);
-      // One more face than fits: over the bound by one face, refused whole.
-      const over = await plant(fit.faces + 1);
+      // One face past the bound: refused whole, never partly restored.
+      const over = await plant('over');
       assert.ok(over.bytes > over.bound);
+      assert.ok(over.faces > 0);
       evidence['overBound'] = over;
       await page.reload();
       await page.waitForTimeout(8000);

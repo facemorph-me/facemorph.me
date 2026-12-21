@@ -43,6 +43,10 @@ CHROME_FLAGS_FILE = '/data/local/tmp/chrome-command-line'
 # compositing; also forcing Vulkan compositing (--enable-features=Vulkan) left pages painted white
 # and untouchable after navigation (24 Oct 2026).
 PHONE_WEBGPU_FLAGS = ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist']
+# Desktop Google Chrome 156 on eris now answers requestAdapter() with its SwiftShader software
+# fallback unless Vulkan compositing is enabled; with it the adapter is the hardware NVIDIA Turing
+# GPU. Phone Chrome keeps PHONE_WEBGPU_FLAGS (Vulkan there painted the page white).
+DESKTOP_WEBGPU_FLAGS = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--ignore-gpu-blocklist']
 CELLS = {'eris-webgpu': ('desktop', True), 'eris-cpu': ('desktop', False),
          'eris-firefox-webgpu': ('desktop', True), 'eris-firefox-cpu': ('desktop', False),
          'phone-webgpu': ('phone', True), 'phone-cpu': ('phone', False)}
@@ -692,7 +696,7 @@ class Desktop:
         else:
             executable = os.environ.get('LAB_FIREFOX', pw.firefox.executable_path)
         self.identity = browser_identity(executable, family)
-        args = (['--enable-unsafe-webgpu', '--ignore-gpu-blocklist'] if gpu else ['--disable-features=WebGPU']) if family == 'chrome' else []
+        args = (DESKTOP_WEBGPU_FLAGS if gpu else ['--disable-features=WebGPU']) if family == 'chrome' else []
         if family == 'chrome':
             args.insert(0, '--enable-automation')  # CDP command-line provenance requires this explicit flag.
         if local and family == 'chrome':

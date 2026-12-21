@@ -18,7 +18,7 @@ task-owned servers, profiles, ADB mappings and device flags are cleaned up/resto
 
 | Cell | Device | Route it must take |
 | --- | --- | --- |
-| `eris-webgpu` | Google Chrome on eris, headed, `--enable-unsafe-webgpu --ignore-gpu-blocklist` | WebGPU |
+| `eris-webgpu` | Google Chrome on eris, headed, `--enable-unsafe-webgpu --enable-features=Vulkan --ignore-gpu-blocklist` | WebGPU |
 | `eris-cpu` | Google Chrome, headless, `--disable-features=WebGPU` | CPU |
 | `eris-firefox-webgpu` | Firefox on eris, headed, `dom.webgpu.enabled=true`, `dom.webgpu.force-enabled=true` | WebGPU |
 | `eris-firefox-cpu` | Firefox, headless, both WebGPU preferences false | CPU |
@@ -27,7 +27,9 @@ task-owned servers, profiles, ADB mappings and device flags are cleaned up/resto
 
 Chrome blocklists the phone's Android 10 Mali-G76 driver, so real visitors on it get CPU. The flagged cell
 shows what works on devices that do have WebGPU enabled. Forcing Vulkan compositing as well
-(`--enable-features=Vulkan`) left pages white and untouchable, so only the two flags above are used.
+(`--enable-features=Vulkan`) left the phone's pages white and untouchable, so the phone keeps only the two flags
+above. Desktop `eris-webgpu` needs `--enable-features=Vulkan` on this Chrome 156: without it `requestAdapter()`
+answers the SwiftShader software fallback, and with it the adapter is the hardware NVIDIA Turing GPU.
 
 `LAB_CHROME` selects an explicit Google Chrome executable; otherwise the lab searches `google-chrome`
 and `google-chrome-stable` on PATH. It does not fall back to `/usr/bin/chromium`. A cached executable

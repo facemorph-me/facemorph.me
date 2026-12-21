@@ -1100,15 +1100,15 @@ test(
   },
 );
 
-// ---- 5. the usage-statistics beacon and the analytics script -----------------------------------------------------
+// ---- 5. the usage-statistics beacon and the ended analytics script ----------------------------------------------
 // The shipped build sends neither under automation (navigator.webdriver; the journey above asserts no Google host).
 // Each has a build-time, test-build-only opt-in: FACEMORPH_STATS_ALLOW_AUTOMATION=1 (fm-5yqq) and
-// FACEMORPH_ANALYTICS_ALLOW_AUTOMATION=1 (fm-szbf); a test build beside deploy-next sets both. The gtag script is
-// Google's real one, so its *.google-analytics.com measurement requests are really made, and every one of them is
-// answered locally: no measurement reaches Google.
+// FACEMORPH_ANALYTICS_ALLOW_AUTOMATION=1 (fm-szbf); a test build beside deploy-next sets both. Google Analytics'
+// comparison period ended at 00:00 Melbourne on 14 December 2026 (analytics.mjs GA_UNTIL): even this opted-in
+// test build must load no gtag script and contact no analytics host, while the first-party /stats/v1 beacon works.
 
 test(
-  'the statistics beacon and both analytics host classes are intercepted and named in the privacy text',
+  'the statistics beacon is sent and Google Analytics no longer loads after its comparison period ended',
   { timeout: 1_200_000 },
   async (t) => {
     if (!runtimeOrSkip(t)) return;
@@ -1132,7 +1132,6 @@ test(
     });
     const capture = await startCapture({ host: ORIGIN_HOST, upstream: PORT });
     const browser = await chromium.launch({ args: [...capture.args, '--disable-features=WebGPU'] });
-    const analyticsHosts = OUTSIDE_REQUESTS.filter((r) => /Google Analytics/.test(r.purpose));
     const covers = (pattern: string, host: string) =>
       pattern.startsWith('*.') ? host.endsWith(pattern.slice(1)) : host === pattern;
     try {
@@ -1151,47 +1150,21 @@ test(
         context.on('request', (r) => {
           if (/^https?:/.test(r.url())) hosts.add(new URL(r.url()).host);
         });
-        // The tag script is Google's real one (the product's own GET, which carries no page data), so its
-        // measurement requests are really made; every *.google-analytics.com request is answered here with a 204,
-        // so no measurement reaches Google.
+        // Any Google request would be recorded here; none may be made after the comparison period ended.
         const google: string[] = [];
         await context.route(
           /^https:\/\/([a-z0-9-]+\.)*(googletagmanager|google-analytics)\.com\//,
           async (route) => {
             google.push(route.request().url());
-            if (!/\/gtag\/js/.test(route.request().url()))
-              return route.fulfill({ status: 204, body: '' });
-            const response = await route.fetch();
-            const body = `${await response.text()}\n;window.__gtagLoaded = true;`;
-            return route.fulfill({ response, body });
+            return route.fulfill({ status: 204, body: '' });
           },
         );
         const page = await context.newPage();
         capture.step = 'visit';
         await page.goto(ORIGIN);
         await settle(page, c.touch);
-        // Analytics loads once the page is idle: the gtag script request, with the product's measurement queued.
-        await page.waitForFunction(
-          () => (window as unknown as { __gtagLoaded?: boolean }).__gtagLoaded === true,
-          null,
-          { timeout: 30_000 },
-        );
-        // gtag.js also pushes its own event objects; the product's calls are the arguments lists.
-        const queued = await page.evaluate(() =>
-          ((window as unknown as { dataLayer?: unknown[] }).dataLayer ?? [])
-            .filter(
-              (a): a is ArrayLike<unknown> => typeof (a as ArrayLike<unknown>)?.length === 'number',
-            )
-            .map((a) => Array.from(a).slice(0, 2).map(String)),
-        );
-        assert.ok(
-          queued.some(([kind, id]) => kind === 'config' && (id ?? '').startsWith('G-')),
-          'the product queued its analytics config',
-        );
-        assert.ok(
-          google.some((u) => u.startsWith('https://www.googletagmanager.com/gtag/js?id=G-')),
-          'the analytics script request is in the intercepted set',
-        );
+        // Give a would-be idle analytics load time to fire before asserting it never did.
+        await page.waitForTimeout(500);
         await cpuMode(page);
         capture.step = 'face';
         await generate(page, 1, c.touch);
@@ -1214,20 +1187,29 @@ test(
           const entry = OUTSIDE_REQUESTS.find((r) => covers(r.host, host));
           assert.ok(entry && privacy.includes(entry.host), `${host} is in the privacy text`);
         }
-        const intercepted = [...new Set(google.map((u) => new URL(u).host))];
-        const seen = analyticsHosts.filter((r) => intercepted.some((h) => covers(r.host, h)));
         assert.deepEqual(
-          seen.map((r) => r.host),
-          analyticsHosts.map((r) => r.host),
-          `every analytics host class is intercepted (saw ${intercepted.join(', ')})`,
+          google,
+          [],
+          'Google Analytics makes no request after its comparison period ended',
         );
-        for (const r of analyticsHosts) assert.ok(privacy.includes(r.host), `${r.host} is named`);
+        assert.deepEqual(
+          [...hosts].filter((host) => host !== ORIGIN_HOST),
+          [],
+          'the visit contacts no analytics host',
+        );
+        assert.equal(
+          await page.evaluate(
+            () => typeof (window as unknown as { dataLayer?: unknown }).dataLayer,
+          ),
+          'undefined',
+          'the product queues no analytics config',
+        );
         t.diagnostic(
-          `${label(c)}: ${capture.beacons.length} /stats/v1 beacons; Google requests answered locally: ${google.length} (${intercepted.join(', ')}); analytics classes observed: ${seen.map((r) => r.host).join(', ')}; hosts ${[...hosts].join(', ')}`,
+          `${label(c)}: ${capture.beacons.length} /stats/v1 beacons; Google requests: 0; hosts ${[...hosts].join(', ')}`,
         );
         writeFileSync(
           join(results, `stats-${label(c)}.json`),
-          JSON.stringify({ beacons: capture.beacons, hosts: [...hosts], google, queued }, null, 1),
+          JSON.stringify({ beacons: capture.beacons, hosts: [...hosts], google }, null, 1),
         );
         await context.close();
       }

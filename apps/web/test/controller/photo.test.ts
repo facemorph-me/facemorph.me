@@ -75,6 +75,12 @@ test('recovery installs without encoding; direct fresh photos preview before any
   assert.equal(failed.state.Error, 'Unreadable image');
   assert.equal(failed.state.FailureToast, false, 'an expected refusal has the error area alone');
   assert.equal(failed.state.Inputs, state.Inputs);
+  const notice = reduce(
+    msg('PhotoError', 'Paste one PNG, JPEG or WebP image. Your text is unchanged.'),
+    state,
+  )!;
+  assert.equal(notice.state.Error, 'Paste one PNG, JPEG or WebP image. Your text is unchanged.');
+  assert.equal(notice.state.FailureToast, false, 'a paste notice has the error area alone');
 });
 
 test('an unexpected photo failure keeps the Off-state report ask; a refusal does not', () => {

@@ -602,7 +602,10 @@ export async function execute(request,compute){
   rememberView(request);retainSession();
   diagnostics.finish('completed');return snapshot();
  }catch(error){diagnostics.finish(error?.name==='AbortError'?'cancelled':'failed',error,{stage:lastStage});if(error?.name==='AbortError')return snapshot('Cancelled. Your completed faces are still available.');if(error.alignmentStats)analytics.operationResult?.('selection',error.alignmentStats.faceCount>1?'shown':'failed',undefined,{face_count:error.alignmentStats.faceCount===0?'zero':error.alignmentStats.faceCount===1?'one':error.alignmentStats.faceCount>1?'multiple':undefined});return {...snapshot(''),errorMessage:String(error?.message||'Generation failed. Your completed results are still available.'),refusal:error?.name==='AdmissionRefused'?{reasonKey:error.reasonKey,text:error.message,helpAnchor:error.helpAnchor}:undefined,cropFace:request.target&&request.inputs?.find(item=>item.id===request.target)?.file instanceof Blob&&error?.faceDetection===true?request.target:null};}
- finally{morphInputs=null;computeService?.setComputeAdmission?.(undefined);writer?.dispose();writer=null;active=null;if(wanted.size)void pumpDownloads();else if(!downloads.routeReady||!downloads.photoReady)void refreshInventory();}
+ finally{morphInputs=null;computeService?.setComputeAdmission?.(undefined);writer?.dispose();writer=null;active=null;
+  // Re-measure before the job settles: a freshly downloaded route or encoder is ready the moment the
+  // result is, so the next consent (Create morph right after a first face) counts only what is still missing.
+  if(wanted.size)void pumpDownloads();else if(!downloads.routeReady||!downloads.photoReady)await refreshInventory();}
 }
 export function cancel(){active?.abort();writer?.dispose();runtime?.cancel();}
 const kindOf=id=>id==='video'?'video':'image';
