@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { collectAssets } from './browser/acquisition-budget.mjs';
+import { pinnedEncoderStreamAssets } from './encoder-stream-inventory.mjs';
 import { routeAssets, photoAssets, measure } from './model-inventory.mjs';
 
 const asset = (sha, size) => ({ sha256: sha.repeat(64).slice(0, 64), size, url: 'https://next.facemorph.me/runtime/assets/' + sha });
@@ -58,4 +62,46 @@ test('measure counts stored chunks of a partly downloaded asset', async () => {
   assert.deepEqual(await measure([a, b], partial), { present: 80, total: 150, ready: false });
   const whole = { has: async asset => asset === b };
   assert.deepEqual(await measure([a, b], whole), { present: 50, total: 150, ready: false });
+});
+
+// The pinned runtime manifest's streamed encoder receipt matches the tracked descriptor byte for
+// byte, so the first photo decision asks for exactly the assets the approved descriptor will fetch.
+test('the pinned encoder-stream receipt matches the tracked descriptor and gives one exact photo inventory', async () => {
+  const controlSha = 'd9e37e50a436e9fb7c0c7f973e70adee353c808f48c6a51fa5a9186f1c650a5c';
+  const pinnedManifest = JSON.parse(
+    readFileSync(
+      new URL(`../../../../import/runtime-manifests/control/${controlSha}/manifest.json`, import.meta.url),
+      'utf8',
+    ),
+  );
+  const descriptorBytes = readFileSync(
+    new URL(
+      '../../../../import/runtime-manifests/encoder-stream/417811d879ac9ef5a8714f38a453571d86e7168047e3d22b7d809b74905bf468/manifest.json',
+      import.meta.url,
+    ),
+  );
+  const stream = pinnedManifest.encoderStream;
+  assert.equal(createHash('sha256').update(descriptorBytes).digest('hex'), stream.sha256);
+  assert.equal(descriptorBytes.byteLength, stream.size);
+  const descriptor = JSON.parse(descriptorBytes.toString('utf8'));
+  const slim = (a) => ({ sha256: a.sha256, size: a.size, url: a.url });
+  assert.deepEqual(pinnedEncoderStreamAssets(pinnedManifest), collectAssets(descriptor).map(slim));
+
+  const missing = cacheWith(new Set());
+  const before = await photoAssets(pinnedManifest, missing);
+  const after = await photoAssets(pinnedManifest, cacheWith(new Set(), descriptor));
+  assert.equal(before.estimated, false);
+  assert.equal(before.extraBytes, undefined);
+  assert.equal(after.estimated, false);
+  assert.deepEqual(before.assets.map(slim), after.assets.map(slim));
+  const empty = await measure(before.assets, missing);
+  assert.equal(empty.total, 1_193_411_879);
+  assert.equal(empty.present, 0);
+  assert.equal(empty.ready, false);
+  const all = new Set(before.assets.map((a) => a.sha256));
+  assert.deepEqual(await measure(before.assets, cacheWith(all)), {
+    present: empty.total,
+    total: empty.total,
+    ready: true,
+  });
 });

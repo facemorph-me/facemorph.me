@@ -191,6 +191,11 @@ export function gate(message: Msg, state: State): Transition | null {
         ...(settled ? withoutOwner : state),
         Downloads: downloads,
         KeptPending: false,
+        // A background download approved from the dialog stays off the toast while it runs, but a
+        // stopped or not-kept transfer must bring back the toast that owns Try again and its notice.
+        ...(downloads.phase === 'failed' || downloads.phase === 'not-kept'
+          ? { ModelToastHidden: false }
+          : {}),
         ...(downloads.photoApprovalRequired
           ? {
               DownloadConsent: new Set(

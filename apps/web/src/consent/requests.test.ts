@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { pinnedEncoderStreamAssets } from '../Next/encoder-stream-inventory.mjs';
 import { routeAssets } from '../Next/model-inventory.mjs';
 import { run, sha256Of, type Effect, type Sha256 } from './grant-policy.ts';
 import { faceRequest, photoRequest, type ManifestAsset } from './requests.ts';
@@ -17,6 +18,18 @@ const absent = () => 'absent' as const;
 const common = { manifest, manifestSha256: SHA, route: 'cpu' as const, inventory: absent };
 const stream = manifest['encoderStream'] as ManifestAsset;
 const encoder = manifest['encoder'] as ManifestAsset;
+// A descriptor digest outside the checked-in receipt exercises the advertised-allowance fallback.
+const unpinnedManifest = {
+  ...manifest,
+  encoderStream: { ...stream, sha256: 'f'.repeat(64) },
+};
+const unpinnedStream = unpinnedManifest['encoderStream'] as ManifestAsset;
+const unpinnedCommon = {
+  manifest: unpinnedManifest,
+  manifestSha256: SHA,
+  route: 'cpu' as const,
+  inventory: absent,
+};
 
 test('a face asks for exactly the assets model-inventory.mjs sizes for its route, as synthesis prerequisites', () => {
   for (const route of ['cpu', 'webgpu'] as const) {
@@ -31,46 +44,63 @@ test('a face asks for exactly the assets model-inventory.mjs sizes for its route
   }
 });
 
-test('a photo before its descriptor is read asks for synthesis, detector and descriptor, plus the advertised encoder', () => {
+test('a photo before its descriptor is read asks once for synthesis, detector, descriptor and the pinned stream assets', () => {
+  const pinned = pinnedEncoderStreamAssets(manifest)!;
+  assert.ok(pinned.length > 0);
   const request = photoRequest({ ...common, owner: 'photo:1#1', descriptorShards: null });
   const priorities = new Set(request.assets.map((a) => a.priority));
   assert.deepEqual(
     [...priorities],
     ['synthesis-prerequisite', 'detector-prerequisite', 'foreground-required'],
   );
-  assert.equal(
-    request.assets.at(-1)!.sha256,
-    stream.sha256,
+  assert.ok(
+    request.assets.some((a) => a.sha256 === stream.sha256),
     'the descriptor itself is fetched under the grant',
   );
-  assert.deepEqual(request.discovers, {
-    via: stream.sha256,
-    bytes: encoder.size,
-    priority: 'foreground-required',
-  });
-  // Through the policy: one grouped decision showing the advertised encoder bytes.
+  for (const asset of pinned)
+    assert.ok(
+      request.assets.some((a) => a.sha256 === asset.sha256),
+      `pinned asset ${asset.sha256}`,
+    );
+  assert.equal(request.discovers, undefined, 'the pinned receipt names the whole scope up front');
+  // Through the policy: one grouped decision showing the exact streamed encoder bytes.
   const [, effects] = run([{ type: 'request', request, at: 0 }]);
   const ask = effects.find((e): e is Extract<Effect, { type: 'ask' }> => e.type === 'ask')!;
   const listed = request.assets.reduce((n, a) => n + (a.bytes ?? 0), 0);
-  assert.equal(ask.decision.bytes, listed + encoder.size);
+  assert.equal(ask.decision.bytes, listed);
+  assert.equal(ask.decision.discovers, null);
 });
 
-test('once the verified descriptor is read, its shards come via it and are covered by the approved allowance', () => {
+test('an unpinned photo descriptor asks for the advertised encoder and its shards need no second decision', () => {
   const shards: ManifestAsset[] = [
     { sha256: 'a'.repeat(64), size: 400_000_000, url: 'https://next.facemorph.me/runtime/s1' },
     { sha256: 'b'.repeat(64), size: 600_000_000, url: 'https://next.facemorph.me/runtime/s2' },
   ];
-  const cold = photoRequest({ ...common, owner: 'photo:1#1', descriptorShards: null });
+  const cold = photoRequest({
+    ...unpinnedCommon,
+    owner: 'photo:1#1',
+    descriptorShards: null,
+  });
+  assert.equal(
+    cold.assets.some((a) => a.sha256 === unpinnedStream.sha256),
+    true,
+    'the descriptor itself is fetched under the grant',
+  );
+  assert.deepEqual(cold.discovers, {
+    via: unpinnedStream.sha256,
+    bytes: encoder.size,
+    priority: 'foreground-required',
+  });
   const read = photoRequest({
-    ...common,
+    ...unpinnedCommon,
     owner: 'photo:1#1',
     descriptorShards: shards,
-    inventory: (sha: Sha256) => (sha === stream.sha256 ? 'verified-local' : 'absent'),
+    inventory: (sha: Sha256) => (sha === unpinnedStream.sha256 ? 'verified-local' : 'absent'),
   });
   assert.equal(read.discovers, undefined);
   assert.deepEqual(
     read.assets.filter((a) => a.via).map((a) => [a.sha256, a.bytes, a.via]),
-    shards.map((s) => [s.sha256, s.size, sha256Of(stream.sha256)]),
+    shards.map((s) => [s.sha256, s.size, sha256Of(unpinnedStream.sha256)]),
   );
   const [, effects] = run([
     { type: 'request', request: cold, at: 0 },

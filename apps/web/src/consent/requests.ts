@@ -9,6 +9,7 @@ import type { AssetInventory, GrantOwnerId } from 'browser-model-manager';
 import type { ComputeRoute } from 'stylegan-js';
 import { collectAssets } from '../Next/browser/acquisition-budget.mjs';
 import { routeAssets } from '../Next/model-inventory.mjs';
+import { pinnedEncoderStreamAssets } from '../Next/encoder-stream-inventory.mjs';
 import { sha256Of, type NeededAsset, type Request, type Sha256 } from './grant-policy.ts';
 
 /** A manifest asset descriptor: the shape model-inventory.mjs and the manager read. */
@@ -102,6 +103,17 @@ export function photoRequest(
   if (!stream) return { ...request, assets: base };
   const via = digest(stream);
   if (input.descriptorShards === null) {
+    const pinned = pinnedEncoderStreamAssets(m) as readonly ManifestAsset[] | null;
+    if (pinned)
+      return {
+        ...request,
+        assets: [
+          ...base,
+          ...needed([[pinned, 'foreground-required']], input.inventory, via).filter(
+            (a) => !base.some((b) => b.sha256 === a.sha256),
+          ),
+        ],
+      };
     const advertised = (m['encoder'] as ManifestAsset | undefined)?.size;
     if (!Number.isSafeInteger(advertised))
       throw Error('The runtime manifest advertises no encoder size for its streamed encoder.');

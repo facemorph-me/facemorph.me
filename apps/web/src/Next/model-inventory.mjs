@@ -1,4 +1,5 @@
 import { collectAssets } from './browser/acquisition-budget.mjs';
+import { pinnedEncoderStreamAssets } from './encoder-stream-inventory.mjs';
 import { onPageSite } from '../contracts/model-origins.ts';
 
 // On desktop the WebGPU route runs the direct engine, which reads the block-stream coefficients
@@ -14,13 +15,21 @@ export async function photoAssets(manifest, cache) {
   const base = collectAssets([manifest.landmarks, manifest.photoCanary, manifest.photoCanaries]);
   const descriptor = manifest.encoderStream;
   if (!descriptor) return { assets: unique([...base, ...collectAssets(manifest.encoder)]), estimated: false };
+  // The root manifest's encoder is the classic single-file encoder; when a streamed descriptor is
+  // pinned, its exact assets come from the checked-in receipt or the verified descriptor bytes.
+  const estimated = () => {
+    const pinned = pinnedEncoderStreamAssets(manifest);
+    return pinned
+      ? { assets: unique([...base, descriptor, ...pinned]), estimated: false }
+      : { assets: unique([...base, descriptor]), estimated: true, extraBytes: manifest.encoder?.size || 0 };
+  };
   const stored = await cache.peek(descriptor);
-  if (!stored) return { assets: unique([...base, descriptor]), estimated: true, extraBytes: manifest.encoder?.size || 0 };
+  if (!stored) return estimated();
   try {
     const shards = collectAssets(onPageSite(JSON.parse(await stored.text()), globalThis.location?.origin ?? ''));
     return { assets: unique([...base, descriptor, ...shards]), estimated: false };
   } catch {
-    return { assets: unique([...base, descriptor]), estimated: true, extraBytes: manifest.encoder?.size || 0 };
+    return estimated();
   }
 }
 

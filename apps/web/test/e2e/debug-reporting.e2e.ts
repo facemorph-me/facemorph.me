@@ -1454,10 +1454,8 @@ test(
         await operate(page, tile(page, 0).locator('.next-input-row .next-face-generate'), c.touch);
         await page.locator('.next-download-accept').waitFor();
         await operate(page, page.getByRole('radio', { name: 'Generate and encode' }), c.touch);
-        await operate(page, page.locator('.next-download-accept'), c.touch);
-        // The face comes first; the encoder's own size is then confirmed in its own decision ("Download the photo
-        // encoder?"), and that approval starts the explicit download.
-        await page.getByText('Download the photo encoder?').waitFor({ timeout: wait });
+        // One approval covers both models: the face model transfers first, then the encoder download starts
+        // without a second decision and stops on the refused encoder part.
         await operate(page, page.locator('.next-download-accept'), c.touch);
         await reach('The download stopped.', 'refused');
         const refusedRun = await (async () => {

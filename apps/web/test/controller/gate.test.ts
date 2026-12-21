@@ -40,6 +40,24 @@ test('morph/import gate directly; download and inventory changes retain candidat
   assert.deepEqual(all.effects, [{ type: 'downloadModels', includePhoto: true }]);
   const failed = { ...state.Downloads, phase: 'failed' };
   assert.equal(reduce(msg('DownloadsChanged', failed), state)!.state.Downloads, failed);
+  const hidden = { ...state, ModelToastHidden: true };
+  assert.equal(
+    reduce(msg('DownloadsChanged', failed), hidden)!.state.ModelToastHidden,
+    false,
+    'a failed approved download brings back its Try again toast',
+  );
+  assert.equal(
+    reduce(msg('DownloadsChanged', { ...state.Downloads, phase: 'not-kept' }), hidden)!.state
+      .ModelToastHidden,
+    false,
+    'a browser refusing to keep approved models brings back its notice',
+  );
+  assert.equal(
+    reduce(msg('DownloadsChanged', { ...state.Downloads, phase: 'done' }), hidden)!.state
+      .ModelToastHidden,
+    true,
+    'a quiet completion does not reopen a dismissed toast',
+  );
   assert.equal(reduce(msg('HideModelToast'), state)!.state.ModelToastHidden, true);
 });
 test('unknown inventory asks; the question resolves itself when the device already holds the models (fm-qrfz)', () => {
