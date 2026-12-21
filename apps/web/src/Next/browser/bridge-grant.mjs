@@ -44,6 +44,20 @@ import {routeAssets,photoAssets} from '../model-inventory.mjs';
 
 const priorityOf=(a,manifest)=>a.sha256===manifest.landmarks?.sha256||a.sha256===manifest.photoCanary?.sha256||(Array.isArray(manifest.photoCanaries)&&manifest.photoCanaries.some(c=>c?.sha256===a.sha256))?'detector-prerequisite':'foreground-required';
 
+/**
+ * The bytes a photo approval sets aside for a streamed encoder whose descriptor has not been read yet.
+ * The manifest advertises only the source ONNX's size, but the pinned descriptor's 123 files also carry the
+ * encoder's own ORT runtime, executor and correctness canaries beside the 108 shards: 1,090,244,726 bytes in
+ * all, 21,382,461 (2.0005%) more than the advertised 1,068,862,265, of which 21,295,600 are new after the
+ * descriptor and one shared runtime module. Without room for them every first photo approval fell short after
+ * the face model had downloaded and asked the person to approve the same encoder again. A 2.5% streamed-bundle
+ * margin covers that runtime overhead without changing the advertised figure at the consent's precision, and a
+ * material overage still refuses before a shard is fetched and asks for a revised decision.
+ */
+export function streamedEncoderAllowance(bytes){
+ return Number.isSafeInteger(bytes)&&bytes>0?bytes+Math.ceil(bytes/40):bytes;
+}
+
 /** {approved, local} grants for `approved` scopes ('route', 'photo'); `cache` answers has(asset) and peek(asset). */
 export async function appGrants({manifest,manifestSha256='',route='cpu',engine='ort',approved=new Set(),cache,approvalId}){
  const wanted=new Map();let discover=null;
@@ -53,7 +67,7 @@ export async function appGrants({manifest,manifestSha256='',route='cpu',engine='
  const photo=cache?await photoAssets(manifest,cache):{assets:[]};
  if(approved.has('photo')){
   for(const a of photo.assets)add(a,priorityOf(a,manifest));
-  if(photo.estimated&&manifest.encoderStream?.sha256)discover={via:manifest.encoderStream.sha256,bytes:photo.extraBytes||0,priority:'foreground-required'};
+  if(photo.estimated&&manifest.encoderStream?.sha256)discover={via:manifest.encoderStream.sha256,bytes:streamedEncoderAllowance(photo.extraBytes||0),priority:'foreground-required'};
  }
  const assets=[...wanted.values()];
  const approvedGrant=assets.length?{manifestSha256,route,purpose:approved.has('photo')?'generate-and-encode':'generate',assets,...(approvalId===undefined?{}:{approvalId}),

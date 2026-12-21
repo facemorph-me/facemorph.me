@@ -222,6 +222,29 @@ test('A phone claiming 8 GB is not trusted with it until one has been measured h
  }finally{runtime.dispose();if(old)Object.defineProperty(globalThis,'navigator',old);else delete globalThis.navigator;}
 });
 
+test('the encoder bytes an encoding photo fetches are reported as photo-acquisition, never as a face-model download',async()=>{
+ const events=[];
+ const runtime=createBrowserRuntime({manifestSha256:'0'.repeat(64),preferredRoute:'cpu',
+  manifest:{...testManifest(),alignmentSha256:pin(9),encoderStream:{...asset(8,1024),sourceEncoderSha256:pin(7),preprocessingSha256:pin(9),phoneAdmitted:true,maxWasmBytes:268435456}},
+  alignPhoto:async()=>({tensor:new Float32Array(196608),faceCount:1,didAlign:true,alignmentWorkerTerminated:true,provenance:{preprocessingSha256:pin(9),facePolicy:'exactly-one-face-v1'}}),
+  onProgress:event=>events.push(event),
+  workerFactory:()=>({postMessage(message){
+   if(message.type==='encode-aligned')queueMicrotask(()=>this.onmessage({data:{id:message.id,type:'progress',stage:'asset-acquisition',loaded:40,total:100,fetched:40,fetchedTotal:100}}));
+   const result=message.type==='encode-aligned'?{values:new Float32Array(9216).fill(.1),shape:[1,18,512],space:'w-plus',encoderProvider:'wasm',encoderQualification:{passed:true,manifestSha256:pin(8)}}
+    :['generate','synthesize'].includes(message.type)?{blob:new Blob(['mock-png'],{type:'image/png'}),values:new Float32Array(9216).fill(.1),space:'w-plus',shape:[1,18,512]}
+    :{deviceValidated:true};
+   queueMicrotask(()=>this.onmessage({data:{id:message.id,type:'complete',result}}));},terminate(){}})});
+ try{
+  await runtime.encodePhoto(new Blob(['synthetic-input']));
+  const photo=events.find(event=>event.stage==='photo-acquisition');
+  assert.ok(photo,'encoder acquisition is named as the photo encoder');
+  assert.equal(photo.provider,'cpu');
+  assert.equal(photo.loaded,40);
+  assert.equal(photo.total,100);
+  assert.ok(!events.some(event=>event.stage==='asset-acquisition'),'encoding never announces the face model download');
+ }finally{runtime.dispose();}
+});
+
 test('raw face display completes before encoding; the file and exact cache become ready together',async()=>{
  const old=globalThis.indexedDB,fixture=indexedDbFixture();globalThis.indexedDB=fixture.api;
  let finishEncode,rawRequested=false;

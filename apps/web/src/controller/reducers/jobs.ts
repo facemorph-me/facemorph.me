@@ -460,7 +460,12 @@ function progressed(progress: Progress, state: State, facts: JobFacts): Transiti
     return { state: { ...state, Route: progress.text }, effects: [] };
   if (progress.stage === 'route-rejected')
     return { state: { ...state, Rejected: progress.text }, effects: [] };
-  if (progress.stage === 'photo-acquisition' || progress.stage === 'photo-tools-ready')
+  // A photo prefetch outside a job speaks through Preparing. Inside the job that asked for the photo, the
+  // encoder's own bytes are a step of that job: the status line says what is being made ready, and for which job.
+  if (
+    (progress.stage === 'photo-acquisition' || progress.stage === 'photo-tools-ready') &&
+    !(progress.stage === 'photo-acquisition' && state.Busy && progress.jobId === state.JobId)
+  )
     return { state: { ...state, Preparing: state.Busy ? '' : progress.text }, effects: [] };
   if (!state.Busy || progress.jobId !== state.JobId) return unchanged(state);
   return {
