@@ -470,3 +470,30 @@ test('cancelling page preparation terminates only its worker while a seed operat
   assert.equal((await preparation).started,false);finishGenerate();assert.equal((await generation).provenance.provider,'wasm');
  }finally{runtime.dispose();}
 });
+
+async function engineRun({vendor,storage,correct=false}){
+ const oldNav=Object.getOwnPropertyDescriptor(globalThis,'navigator'),oldSession=globalThis.sessionStorage,oldLocal=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+ Object.defineProperty(globalThis,'navigator',{configurable:true,value:{gpu:{requestAdapter:async()=>({limits:new Proxy({},{get:()=>2**31}),info:{vendor}})}}});
+ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:storage});
+ globalThis.sessionStorage=fakeStorage();const engines=[];
+ const manifest={...testManifest(),webgl:testManifest().webgpu};
+ const runtime=createBrowserRuntime({manifestSha256:'0'.repeat(64),manifest,workerFactory:()=>{let engine;return {
+  postMessage(message){
+   if(message.type==='initialize'){engine=message.gpuEngine;engines.push(engine);}
+   const error=message.type==='qualify'&&engine==='direct'&&!correct?{name:'CanaryFailed',message:'Device correctness check failed: frame-00',correctnessFailure:true}:null;
+   queueMicrotask(()=>this.onmessage({data:error?{id:message.id,type:'error',error}:{id:message.id,type:'complete',result:message.type==='generate'?{blob:new Blob(['x'],{type:'image/png'}),values:new Float32Array(9216),space:'w-plus',shape:[1,18,512]}:{deviceValidated:true}}}));
+  },terminate(){}
+ };}});
+ try{const planned=await runtime.plan();await runtime.generate({mode:'seed',value:'3'});return {planned:planned.engine,engines,after:(await runtime.plan()).engine};}
+ finally{runtime.dispose();if(oldNav)Object.defineProperty(globalThis,'navigator',oldNav);else delete globalThis.navigator;if(oldLocal)Object.defineProperty(globalThis,'localStorage',oldLocal);else delete globalThis.localStorage;if(oldSession===undefined)delete globalThis.sessionStorage;else globalThis.sessionStorage=oldSession;}
+}
+
+test('an Apple GPU is planned and run on ORT, so the download fetches what generation uses',async()=>{
+ assert.deepEqual(await engineRun({vendor:'apple',storage:fakeStorage()}),{planned:'ort',engines:['ort'],after:'ort'});
+});
+
+test('a direct engine that answers wrongly is not planned again on the next page load',async()=>{
+ const storage=fakeStorage();
+ assert.deepEqual(await engineRun({vendor:'other',storage}),{planned:'direct',engines:['direct','ort'],after:'ort'});
+ assert.deepEqual(await engineRun({vendor:'other',storage}),{planned:'ort',engines:['ort'],after:'ort'});
+});

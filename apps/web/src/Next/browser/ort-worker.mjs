@@ -9,7 +9,7 @@ import {encodeRgbaPng} from './png.mjs';
 import {createModelSource} from './model-source.mjs';
 import {inputLatent,requireLatent} from './identity.mjs';
 import {qualifyEncoderReference} from './encoder-preflight.mjs';
-import {createAcquisitionBudget,collectAssets} from './acquisition-budget.mjs';
+import {createAcquisitionBudget,collectAssets,onlyChanges} from './acquisition-budget.mjs';
 import {chooseGrant,mergeGrants,widenWithin,BRIDGE_OWNER} from './bridge-grant.mjs';
 import {GrantRefused} from '../../../../../packages/browser-model-manager/src/acquisition/grants.ts';
 import {createExecutionGate} from './execution-gate.mjs';
@@ -48,7 +48,7 @@ const report=(id,stage,extra={})=>postMessage({id,type:'progress',stage,...extra
  */
 
 const budget=createAcquisitionBudget();
-budget.attach(({loaded,total,fetched,fetchedTotal},progressOnly)=>report(currentId,'asset-acquisition',{loaded,total,fetched,fetchedTotal,progressOnly}));
+budget.attach(onlyChanges(({loaded,total,fetched,fetchedTotal},progressOnly)=>report(currentId,'asset-acquisition',{loaded,total,fetched,fetchedTotal,progressOnly})));
 // The budget only cares about bytes, so every way the cache can fail was dropped here and never
 // reached a report. Three photos in a row re-downloaded the 1019 MiB encoder and the 212 MiB
 // models three times, and four rounds of reports could not say whether that was a quota refusal,
@@ -297,6 +297,7 @@ async function encodeStream(tensor,id,qualifiedEncoderSha256,confirmedCropId){
  // A storage refusal while committing (quota: a device or private window without room for the encoder) leaves the
  // source uncached; the encode then continues on that bounded path instead of failing as if the encoder were absent.
  if(!cache.uncached)for(const step of config.steps){
+  if(residency.bytes.has(step.sha256))continue; // held in memory from the last photo, already verified
   try{await acquireAsset(step);}catch(error){if(!cache.uncached)throw error;break;}
   budget.progress(false);
  }
@@ -466,8 +467,9 @@ self.onmessage=({data})=>{
  if(!manifest.encoder&&!manifest.encoderStream)throw Error('The browser encoder bundle is not available.');
  residency.mode=request.retain===true?'on':'off';
  if(residency.mode==='off')shedShards();
- // Sequential residency, unchanged in its peak: synthesis goes before the encoder is acquired.
- const held=generator;generator=null;await held?.dispose();
+ // Sequential residency: synthesis goes before the encoder is acquired. A device that holds the encoder also
+ // keeps its GPU synthesis loaded, so a queue of photos does not rebuild it between every two encodes.
+ if(residency.mode==='off'||provider!=='webgpu'){const held=generator;generator=null;await held?.dispose();}
  cache ||= await modelSource();
  // The encoder is the largest thing this device will fetch. Budget for it before the first
  // byte arrives, so the bar measures the wait the user is actually in for.

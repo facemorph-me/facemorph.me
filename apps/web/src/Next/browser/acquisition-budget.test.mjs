@@ -2,7 +2,7 @@
 // downloading concurrently must each advance it instead of fighting over a single in-flight slot.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createAcquisitionBudget } from './acquisition-budget.mjs';
+import { createAcquisitionBudget, onlyChanges } from './acquisition-budget.mjs';
 
 const A = 'a'.repeat(64), B = 'b'.repeat(64);
 const asset = (sha256, size) => ({ sha256, size, url: `https://models.example/${sha256[0]}${size}` });
@@ -103,4 +103,15 @@ test('the fetched denominator is settled up front, not grown asset by asset as t
   budget.cacheEvent({ status: 'saved', sha256: B, bytes: 50 });
   assert.ok(readings.every(reading => reading.fetchedTotal === 150), JSON.stringify(readings));
   assert.equal(readings.at(-1).fetched, 150);
+});
+
+test('re-reading bytes already counted reports nothing, so a warm photo encode does not announce acquisition', () => {
+  const budget = createAcquisitionBudget();
+  const readings = [];
+  budget.attach(onlyChanges(reading => readings.push(reading)));
+  budget.planAsset(asset(A, 100));
+  budget.cacheEvent({ status: 'verified', sha256: A, bytes: 100 });
+  for (const status of ['retained', 'verified', 'saved']) budget.cacheEvent({ status, sha256: A, bytes: 100 });
+  budget.progress(false);
+  assert.equal(readings.length, 1);
 });

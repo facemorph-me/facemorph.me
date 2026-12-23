@@ -245,11 +245,19 @@ export function createBrowserRuntime({manifest: suppliedManifest=/** @type {unkn
   * ~1.7x faster on desktop GPUs but is tuned for them: its largest binding exceeds the 128 MiB phones
   * report and it has no phone evidence. So it is offered only to a non-mobile device whose adapter clears
   * its limits, and a direct failure falls back to the ORT engine on the same route before any other route.
+  * Apple GPUs are never offered it: it fails its first correctness canary on Metal (23 December 2026, an M1 Pro
+  * and a debug report from a second Mac), so offering it meant downloading a bundle that could not be used and
+  * then asking again for the one that could. A wrong answer elsewhere is remembered for this bundle, so the next
+  * visit plans, sizes and downloads the engine that works.
   */
  function gpuEngine(target=route){
   const nav=globalThis.navigator,mobile=nav?.userAgentData?.mobile||/Android|iPhone|iPad|iPod/.test(nav?.userAgent||'')||(nav?.platform==='MacIntel'&&nav?.maxTouchPoints>1);
-  return target==='webgpu'&&!directFailed&&!mobile&&manifest?.webgl&&directSupported(gpuLimits)?'direct':'ort';
+  return target==='webgpu'&&!directFailed&&!mobile&&gpuAdapterObject?.info?.vendor!=='apple'&&manifest?.webgl&&directSupported(gpuLimits)&&!directRefused()?'direct':'ort';
  }
+ const DIRECT_KEY='facemorph-direct-gpu-failed-v1';
+ function directRefused(){try{return localStorage.getItem(DIRECT_KEY)===manifestHash;}catch{return false;}}
+ // Only a wrong answer is a lasting verdict; a lost device or a failed read may work next time.
+ function rememberDirectFailure(error){if(error?.correctnessFailure!==true)return;try{localStorage.setItem(DIRECT_KEY,manifestHash);}catch{}}
  // A failed direct engine costs the engine, not the route: the next attempt uses ORT on WebGPU.
  // A WebGPU route that failed in execution is named for the next admission: device loss by its stage (the declared
  // GPU-to-CPU transition), anything else as the failed route. The error's own text never becomes the reason.
@@ -329,7 +337,7 @@ export function createBrowserRuntime({manifest: suppliedManifest=/** @type {unkn
     // will meet the same wall. Report it once, honestly, instead of marking every route dead.
     if(error.engineStopped){refused(progress,route,'engine-stopped');stop();throw error;}
     // The direct engine failing on WebGPU retries the same route on the ORT engine before moving on.
-    if(route==='webgpu'&&engine==='direct'){directFailed=true;engine='ort';stop();emit({stage:'gpu-engine-fallback'},progress);i--;continue;}
+    if(route==='webgpu'&&engine==='direct'){directFailed=true;rememberDirectFailure(error);engine='ort';stop();emit({stage:'gpu-engine-fallback'},progress);i--;continue;}
     refused(progress,route,error.name==='NotSupportedError'?'unsupported':'canary-failed');
     failedRoutes.add(route);stop();
     // Explicit selection is a deliberate retry, never permission to silently substitute CPU.

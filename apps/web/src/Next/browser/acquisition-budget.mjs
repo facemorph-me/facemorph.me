@@ -77,3 +77,18 @@ export function createAcquisitionBudget() {
   }
   return { planAsset, probe, totals, progress, cacheEvent, attach: fn => { emitProgress = fn; } };
 }
+
+/**
+ * Passes a reading on only when the figures moved. A warm worker reads every encoder shard and synthesis file
+ * again for each photo, and repeating the same figures made the status line flip between "Downloading model
+ * files", "Getting the photo encoder ready" and the step actually running.
+ */
+export function onlyChanges(emit) {
+  let last = '';
+  return (totals, progressOnly) => {
+    const reading = `${totals.loaded}/${totals.total}/${totals.fetched}/${totals.fetchedTotal}`;
+    if (reading === last) return;
+    last = reading;
+    emit(totals, progressOnly);
+  };
+}
